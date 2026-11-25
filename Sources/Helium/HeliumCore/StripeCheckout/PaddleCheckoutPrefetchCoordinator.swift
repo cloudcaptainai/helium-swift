@@ -69,14 +69,9 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     // MARK: - Paywall lifecycle hooks
 
-    func handlePaywallOpen(paywallSession: PaywallSession) {
-        paywallSession.isOpenForPrefetch = true
-        startPrefetchIfReady(paywallSession: paywallSession)
-    }
-
     func startPrefetchIfReady(paywallSession: PaywallSession) {
-        guard paywallSession.isOpenForPrefetch,
-              let traits = paywallSession.resolvedPaywallTraits,
+        guard ActivePaywallSessions.isOpen(sessionId: paywallSession.sessionId),
+              let traits = ActivePaywallSessions.traits(sessionId: paywallSession.sessionId),
               let info = paywallSession.paywallInfoWithBackups,
               let webProducts = info.webProductsOfferedPaddle, !webProducts.isEmpty else { return }
         prefetch(paywallSession: paywallSession, compositeKeys: webProducts, paywallTraits: traits)
@@ -112,11 +107,6 @@ final class PaddleCheckoutPrefetchCoordinator {
         )
     }
 
-    func handlePaywallClose(paywallSession: PaywallSession) {
-        paywallSession.isOpenForPrefetch = false
-        cancelForSession(sessionId: paywallSession.sessionId)
-    }
-
     // MARK: - Primitives
 
     /// Re-calling for the same `(sessionId, priceId)` is a no-op.
@@ -138,7 +128,7 @@ final class PaddleCheckoutPrefetchCoordinator {
         let isPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(paywallSession.trigger)
         let isSimulatedPreviewRun = isPreviewRun &&
             HeliumPreviewConfigurationStore.shared.configuration.purchaseMode == .simulated
-        let traits = paywallTraits ?? paywallSession.resolvedPaywallTraits
+        let traits = paywallTraits ?? ActivePaywallSessions.traits(sessionId: sessionId)
         let encodedTraits = traits.flatMap { try? JSONEncoder().encode($0) }
         let traitByteCount = encodedTraits?.count ?? 0
         let traitLimitBytes = 16 * 1024

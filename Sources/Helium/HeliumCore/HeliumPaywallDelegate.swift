@@ -320,10 +320,12 @@ class HeliumPaywallDelegateWrapper {
     ) {
         Task { @MainActor in
             if event is PaywallOpenEvent, let paywallSession {
-                PaddleCheckoutPrefetchCoordinator.shared.handlePaywallOpen(paywallSession: paywallSession)
+                ActivePaywallSessions.markOpen(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
             }
-            if event is PaywallCloseEvent, let paywallSession {
-                PaddleCheckoutPrefetchCoordinator.shared.handlePaywallClose(paywallSession: paywallSession)
+            if (event is PaywallCloseEvent || event is PaywallOpenFailedEvent), let paywallSession {
+                ActivePaywallSessions.remove(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: paywallSession.sessionId)
             }
             let context = overridePresentationContext ?? paywallSession?.presentationContext
             

@@ -41,27 +41,6 @@ struct PaywallSession {
     let fallbackType: FallbackPaywallType
     let presentationContext: PaywallPresentationContext
 
-    private final class PrefetchReadiness {
-        var isOpen = false
-        var traits: HeliumUserTraits?
-    }
-
-    private let prefetchReadiness = PrefetchReadiness()
-
-    @MainActor var isOpenForPrefetch: Bool {
-        get { prefetchReadiness.isOpen }
-        nonmutating set { prefetchReadiness.isOpen = newValue }
-    }
-
-    @MainActor var resolvedPaywallTraits: HeliumUserTraits? {
-        prefetchReadiness.traits
-    }
-
-    @MainActor func publishPaywallTraits(_ traits: HeliumUserTraits) {
-        guard prefetchReadiness.traits == nil else { return }
-        prefetchReadiness.traits = traits
-    }
-    
     var isFallback: Bool {
         return fallbackType != .notFallback
     }
@@ -109,5 +88,33 @@ struct PaywallSession {
         self.fallbackType = fallbackType
         self.paywallInfo = paywallInfo
         self.presentationContext = presentationContext
+    }
+}
+
+@MainActor
+enum ActivePaywallSessions {
+    private static var openSessionIds: Set<String> = []
+    private static var traitsBySessionId: [String: HeliumUserTraits] = [:]
+
+    static func markOpen(sessionId: String) {
+        openSessionIds.insert(sessionId)
+    }
+
+    static func isOpen(sessionId: String) -> Bool {
+        openSessionIds.contains(sessionId)
+    }
+
+    static func publishTraits(_ traits: HeliumUserTraits, sessionId: String) {
+        guard traitsBySessionId[sessionId] == nil else { return }
+        traitsBySessionId[sessionId] = traits
+    }
+
+    static func traits(sessionId: String) -> HeliumUserTraits? {
+        traitsBySessionId[sessionId]
+    }
+
+    static func remove(sessionId: String) {
+        openSessionIds.remove(sessionId)
+        traitsBySessionId.removeValue(forKey: sessionId)
     }
 }

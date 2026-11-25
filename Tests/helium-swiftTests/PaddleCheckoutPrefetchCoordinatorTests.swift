@@ -190,11 +190,13 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                 productsOfferedPaddle: ["pro_b:pri_b"], productsOfferedStripe: secondStripe ? ["prod_b:price_b"] : [], showOn: ["dismissed"]
             )
             let session = makeTestSession(paywallInfo: info)
-            session.publishPaywallTraits(HeliumUserTraits.forPaywall(
+            defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
+            ActivePaywallSessions.publishTraits(HeliumUserTraits.forPaywall(
                 triggerName: session.trigger,
                 presentationTraits: HeliumUserTraits(["cohort": "presentation", "score": 3, "invalid": Double.infinity])
-            ))
-            coordinator.handlePaywallOpen(paywallSession: session)
+            ), sessionId: session.sessionId)
+            ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+            coordinator.startPrefetchIfReady(paywallSession: session)
             let result = await coordinator.awaitOutcome(sessionId: session.sessionId, priceId: "pri_b", surface: .secondTry)
             if expectSecond {
                 guard case .ready = result else { return XCTFail("Expected second-try prefetch") }
@@ -230,15 +232,20 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
 
         for openFirst in [true, false] {
             let session = checkoutFlowSession(productKeys: ["pro_a:pri_a"])
+            defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
             let traits = HeliumUserTraits(["cohort": openFirst ? "open_first" : "publish_first"])
             let publish = {
-                session.publishPaywallTraits(traits)
+                ActivePaywallSessions.publishTraits(traits, sessionId: session.sessionId)
+                self.coordinator.startPrefetchIfReady(paywallSession: session)
+            }
+            let open = {
+                ActivePaywallSessions.markOpen(sessionId: session.sessionId)
                 self.coordinator.startPrefetchIfReady(paywallSession: session)
             }
 
             if openFirst {
-                coordinator.handlePaywallOpen(paywallSession: session)
-                XCTAssertNil(session.resolvedPaywallTraits)
+                open()
+                XCTAssertNil(ActivePaywallSessions.traits(sessionId: session.sessionId))
             } else {
                 publish()
             }
@@ -249,8 +256,11 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             if openFirst {
                 publish()
             } else {
-                session.publishPaywallTraits(HeliumUserTraits(["cohort": "must_not_replace_snapshot"]))
-                coordinator.handlePaywallOpen(paywallSession: session)
+                ActivePaywallSessions.publishTraits(
+                    HeliumUserTraits(["cohort": "must_not_replace_snapshot"]),
+                    sessionId: session.sessionId
+                )
+                open()
             }
             coordinator.startPrefetchIfReady(paywallSession: session)
 
@@ -266,7 +276,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             let sentTraits = try XCTUnwrap(payload["customPaywallTraits"] as? [String: Any])
             XCTAssertEqual(sentTraits["cohort"] as? String, openFirst ? "open_first" : "publish_first")
 
-            coordinator.handlePaywallClose(paywallSession: session)
+            coordinator.cancelForSession(sessionId: session.sessionId)
             MockURLProtocol.reset()
             MockURLProtocol.requestHandler = bothSucceedHandler()
         }
@@ -318,10 +328,13 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         HeliumFetchedConfigManager.shared.setPreviewServerProducts(stripeProducts: nil, paddleProducts: [:], paddleClientToken: "test_xyz")
         MockURLProtocol.requestHandler = bothSucceedHandler()
         let session = checkoutFlowSession(productKeys: ["pro_a:pri_a"])
+        defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
 
-        coordinator.handlePaywallOpen(paywallSession: session)
-        coordinator.handlePaywallClose(paywallSession: session)
-        session.publishPaywallTraits(HeliumUserTraits(["cohort": "late"]))
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+        coordinator.startPrefetchIfReady(paywallSession: session)
+        ActivePaywallSessions.remove(sessionId: session.sessionId)
+        coordinator.cancelForSession(sessionId: session.sessionId)
+        ActivePaywallSessions.publishTraits(HeliumUserTraits(["cohort": "late"]), sessionId: session.sessionId)
         coordinator.startPrefetchIfReady(paywallSession: session)
 
         let outcome = await coordinator.awaitOutcome(sessionId: session.sessionId, priceId: "pri_a")

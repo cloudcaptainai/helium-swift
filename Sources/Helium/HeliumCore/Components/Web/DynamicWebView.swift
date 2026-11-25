@@ -39,7 +39,9 @@ struct DynamicWebView: View {
     @State private var terminationReloadStartedAt: Date? = nil
     @State private var pendingTerminationRecovery: ProcessTerminationRecovery? = nil
     @State private var loadToken = UUID().uuidString
+    @State private var isVisible = false
     @State private var webView: WKWebView? = nil
+    @State private var injectedTraits: HeliumUserTraits?
     @State private var showControlPanel = false
     @State private var viewLoadStartTime: Date?
     @State private var processingVisible = false
@@ -158,10 +160,15 @@ struct DynamicWebView: View {
            }
        }
        .onAppear {
+           isVisible = true
            viewLoadStartTime = Date()
-           loadWebView()
+           loadWebView(useBackup: fileLoadAttempt == .backupLoad)
        }
        .onDisappear {
+           isVisible = false
+           if webView == nil {
+               loadToken = UUID().uuidString
+           }
            webView?.stopLoading()
       }
       .onReceive(NotificationCenter.default.publisher(for: .webViewContentLoaded)) { res in
@@ -248,7 +255,13 @@ struct DynamicWebView: View {
 
     @MainActor
     private func loadWebView(useBackup: Bool = false) {
+        guard isVisible else { return }
+        let session = actionsDelegate.delegate.paywallSession
         if webView != nil {
+            if let injectedTraits, ActivePaywallSessions.traits(sessionId: session.sessionId) == nil {
+                ActivePaywallSessions.publishTraits(injectedTraits, sessionId: session.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: session)
+            }
             return
         }
         loadToken = UUID().uuidString
@@ -268,9 +281,8 @@ struct DynamicWebView: View {
             
             _ = Date()
             var mergedContext = contextJSON
-            let session = actionsDelegate.delegate.paywallSession
-            // Reload attempts reuse the published traits so the WebView and checkout never diverge.
-            let traits = session.resolvedPaywallTraits ?? HeliumUserTraits.forPaywall(
+            // Reload attempts reuse the first published traits snapshot.
+            let traits = ActivePaywallSessions.traits(sessionId: session.sessionId) ?? HeliumUserTraits.forPaywall(
                 triggerName: session.trigger,
                 presentationTraits: dynamicPaywallTraits ?? session.presentationContext.customPaywallTraits
             )
@@ -354,7 +366,8 @@ struct DynamicWebView: View {
                 _ = Date()
                 preparedWebView.configuration.userContentController.removeAllUserScripts()
                 preparedWebView.configuration.userContentController.addUserScript(combinedScript)
-                session.publishPaywallTraits(traits)
+                injectedTraits = traits
+                ActivePaywallSessions.publishTraits(traits, sessionId: session.sessionId)
                 PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: session)
                 if let errorHookScript {
                     preparedWebView.configuration.userContentController.addUserScript(errorHookScript)

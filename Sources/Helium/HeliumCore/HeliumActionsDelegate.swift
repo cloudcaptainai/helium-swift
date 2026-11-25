@@ -237,7 +237,7 @@ class HeliumActionsDelegate: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         let paywallTraits: HeliumUserTraits
-        if let resolvedPaywallTraits = paywallSession.resolvedPaywallTraits {
+        if let resolvedPaywallTraits = ActivePaywallSessions.traits(sessionId: paywallSession.sessionId) {
             paywallTraits = resolvedPaywallTraits
         } else {
             HeliumObservabilityManager.shared.track(
