@@ -146,6 +146,7 @@ public class Helium {
         ))
 
         let presentationContext = PaywallPresentationContext(
+            isPresentPaywall: true,
             config: config,
             eventHandlers: eventHandlers,
             onEntitled: onEntitled,
@@ -434,10 +435,9 @@ public class Helium {
         let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
         let view: AnyView?
         if paywallInfo?.shouldShow == false {
-            HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: trigger, paywallInfo: paywallInfo)
+            HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: trigger)
             view = nil
         } else {
-            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo)
             view = HeliumPaywallPresenter.shared.upsellViewResultFor(
                 trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext
             ).viewAndSession?.view

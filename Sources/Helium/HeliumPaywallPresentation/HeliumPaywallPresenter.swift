@@ -125,18 +125,15 @@ class HeliumPaywallPresenter {
 
     private func skipPaywallIfNeeded(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
         if paywallInfo?.shouldShow == false {
-            handlePaywallSkip(trigger: trigger, paywallInfo: paywallInfo)
+            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
+            handlePaywallSkip(trigger: trigger)
             presentationContext.onPaywallNotShown?(.targetingHoldout)
             return true
         }
         return false
     }
     
-    func handlePaywallSkip(trigger: String, paywallInfo: HeliumPaywallInfo?, recordDecision: Bool = true) {
-        if recordDecision {
-            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo)
-        }
-        
+    func handlePaywallSkip(trigger: String) {
         HeliumPaywallDelegateWrapper.shared.fireEvent(
             PaywallSkippedEvent(triggerName: trigger),
             paywallSession: nil
@@ -207,7 +204,7 @@ class HeliumPaywallPresenter {
             if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext) {
                 return
             }
-            let decisionRecorded = ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: allocationSnapshot)
+            let decisionRecorded = ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: allocationSnapshot, presentationContext: presentationContext)
             guard let claim = claimPresentation() else {
                 // Only allow one paywall to be presented at a time. (Exception being second try paywalls.)
                 // Note that this is a special "open fail" case -- session and presentationContext are intentionally not availalbe
@@ -293,7 +290,7 @@ class HeliumPaywallPresenter {
             return
         }
         if loadingPaywall.initialDecisionSnapshot == nil {
-            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: allocationSnapshot)
+            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: allocationSnapshot, presentationContext: context)
         }
         
         if await paywallEntitlementsCheck(trigger: trigger, context: context) {

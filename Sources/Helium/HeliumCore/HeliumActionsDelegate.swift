@@ -193,21 +193,21 @@ class HeliumActionsDelegate: ObservableObject {
                let foundTrigger = HeliumFetchedConfigManager.shared.getTriggerFromPaywallUuid(uuid) {
                 lastShownSecondTryTrigger = foundTrigger
                 let secondTryInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(foundTrigger)
+                ExperimentAllocationTracker.shared.recordDecision(trigger: foundTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
                 if secondTryInfo?.shouldShow == false {
-                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: foundTrigger, paywallInfo: secondTryInfo)
+                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: foundTrigger)
                     return
                 }
-                ExperimentAllocationTracker.shared.recordDecision(trigger: foundTrigger, paywallInfo: secondTryInfo)
                 HeliumPaywallPresenter.shared.presentUpsell(trigger: foundTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
             } // Otherwise try second_try trigger
             else if Helium.shared.fetchedPaywallInfo(trigger: secondTryTrigger) != nil {
                 lastShownSecondTryTrigger = secondTryTrigger
                 let secondTryInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(secondTryTrigger)
+                ExperimentAllocationTracker.shared.recordDecision(trigger: secondTryTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
                 if secondTryInfo?.shouldShow == false {
-                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: secondTryTrigger, paywallInfo: secondTryInfo)
+                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: secondTryTrigger)
                     return
                 }
-                ExperimentAllocationTracker.shared.recordDecision(trigger: secondTryTrigger, paywallInfo: secondTryInfo)
                 HeliumPaywallPresenter.shared.presentUpsell(trigger: secondTryTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
             } else {
                 let event = PaywallOpenFailedEvent(

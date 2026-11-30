@@ -32,9 +32,6 @@ public struct HeliumPaywall<PaywallNotShownView: View>: View {
     let presentationContext: PaywallPresentationContext
     
     @State private var state: HeliumPaywallViewState
-    @State private var decisionSnapshot: ExperimentAllocationSnapshot?
-    @State private var hasAppeared = false
-    @State private var decisionRecorded = false
     @State private var loadingBudgetExpired = false
     @State private var isEntitled: Bool? = nil
     @State private var loadingStartTime = DispatchTime.now()
@@ -70,9 +67,7 @@ public struct HeliumPaywall<PaywallNotShownView: View>: View {
             onPaywallNotShown: nil
         )
         
-        let resolution = resolvePaywallState(for: trigger, config: config, presentationContext: presentationContext)
-        self._state = State(initialValue: resolution.state)
-        self._decisionSnapshot = State(initialValue: resolution.snapshot)
+        self._state = State(initialValue: resolvePaywallState(for: trigger, config: config, presentationContext: presentationContext))
     }
     
     /// Creates a new paywall view for the specified trigger with custom loading view
@@ -105,34 +100,26 @@ public struct HeliumPaywall<PaywallNotShownView: View>: View {
             onPaywallNotShown: nil
         )
         
-        let resolution = resolvePaywallState(for: trigger, config: config, presentationContext: presentationContext)
-        self._state = State(initialValue: resolution.state)
-        self._decisionSnapshot = State(initialValue: resolution.snapshot)
+        self._state = State(initialValue: resolvePaywallState(for: trigger, config: config, presentationContext: presentationContext))
     }
     
     public var body: some View {
         Group {
-            if hasAppeared {
-                switch state {
-                case .waitingForPaywallsDownload, .checkingEntitlement:
-                    resolvedLoadingView
-                case .ready(let paywallViewAndSession):
-                    paywallViewAndSession.view
-                        .environment(\.heliumLoadTimeTakenMS, resolvedLoadTimeTakenMS)
-                        .environment(\.heliumDynamicPaywallTraits, config.customPaywallTraits)
-                case .noShow(let reason):
-                    paywallNotShownView(reason)
-                        .onAppear {
-                            onPaywallUnavailable(reason: reason)
-                        }
-                }
-            } else {
-                Color.clear
+            switch state {
+            case .waitingForPaywallsDownload, .checkingEntitlement:
+                resolvedLoadingView
+            case .ready(let paywallViewAndSession):
+                paywallViewAndSession.view
+                    .environment(\.heliumLoadTimeTakenMS, resolvedLoadTimeTakenMS)
+                    .environment(\.heliumDynamicPaywallTraits, config.customPaywallTraits)
+            case .noShow(let reason):
+                paywallNotShownView(reason)
+                    .onAppear {
+                        onPaywallUnavailable(reason: reason)
+                    }
             }
         }
         .onAppear {
-            hasAppeared = true
-            recordDecisionIfNeeded()
             reportApiCall()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("HeliumConfigDownloadComplete"))) { _ in
@@ -206,22 +193,11 @@ public struct HeliumPaywall<PaywallNotShownView: View>: View {
     }
 
     private func transitionState(allowLoadingState: Bool) {
-        let resolution = resolvePaywallState(for: trigger, snapshot: decisionRecorded ? decisionSnapshot : nil, isEntitled: isEntitled, allowLoadingState: allowLoadingState, config: config, presentationContext: presentationContext)
-        let newState = resolution.state
+        let newState = resolvePaywallState(for: trigger, isEntitled: isEntitled, allowLoadingState: allowLoadingState, config: config, presentationContext: presentationContext)
         if state.isLoading && !newState.isLoading {
             resolvedLoadTimeTakenMS = dispatchTimeDifferenceInMS(from: loadingStartTime)
         }
         state = newState
-        decisionSnapshot = resolution.snapshot
-        recordDecisionIfNeeded()
-    }
-
-    private func recordDecisionIfNeeded() {
-        guard hasAppeared, !decisionRecorded else { return }
-        if case .waitingForPaywallsDownload = state { return }
-        guard decisionSnapshot?.isSkipExperiment == true else { return }
-        let recorded = ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: decisionSnapshot)
-        decisionRecorded = recorded || !state.isLoading
     }
     
     private func onPaywallUnavailable(reason: PaywallNotShownReason) {
@@ -229,11 +205,7 @@ public struct HeliumPaywall<PaywallNotShownView: View>: View {
         case .alreadyEntitled:
             HeliumPaywallPresenter.shared.handleAlreadyEntitledSkip(trigger: trigger, context: presentationContext)
         case .targetingHoldout:
-            if !decisionRecorded {
-                ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: decisionSnapshot)
-            }
-            decisionRecorded = true
-            HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: trigger, paywallInfo: decisionSnapshot?.paywallInfo, recordDecision: false)
+            HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: trigger)
         case .error(unavailableReason: let unavailableReason):
             if unavailableReason == .webviewRenderFail {
                 return
@@ -290,46 +262,45 @@ enum HeliumPaywallViewState: Equatable {
 /// Returns the current state of a paywall for the trigger
 fileprivate func resolvePaywallState(
     for trigger: String,
-    snapshot: ExperimentAllocationSnapshot? = nil,
     isEntitled: Bool? = nil,
     allowLoadingState: Bool = true,
     config: PaywallPresentationConfig,
     presentationContext: PaywallPresentationContext
-) -> (state: HeliumPaywallViewState, snapshot: ExperimentAllocationSnapshot?) {
-    if snapshot == nil && allowLoadingState && shouldShowLoadingState(for: trigger, config: config) {
-        return (.waitingForPaywallsDownload, nil)
+) -> HeliumPaywallViewState {
+    if allowLoadingState && shouldShowLoadingState(for: trigger, config: config) {
+        return .waitingForPaywallsDownload
     }
     
     let fetchedConfig = HeliumFetchedConfigManager.shared.getConfig()
-    let paywallInfo = snapshot?.paywallInfo ?? fetchedConfig?.triggerToPaywalls[trigger]
-    let decisionSnapshot = snapshot ?? fetchedConfig.flatMap {
-        ExperimentAllocationSnapshot(trigger: trigger, config: $0, paywallInfo: paywallInfo)
-    }
+    let paywallInfo = fetchedConfig?.triggerToPaywalls[trigger]
     if paywallInfo?.shouldShow == false {
-        return (.noShow(.targetingHoldout), decisionSnapshot)
+        return .noShow(.targetingHoldout)
     }
     
     let dontShowIfAlreadyEntitled = config.dontShowIfAlreadyEntitled
     if dontShowIfAlreadyEntitled {
         if isEntitled == nil && allowLoadingState {
-            return (.checkingEntitlement, decisionSnapshot)
+            return .checkingEntitlement
         }
         if isEntitled == true {
-            return (.noShow(.alreadyEntitled), decisionSnapshot)
+            return .noShow(.alreadyEntitled)
         }
     }
     
-    let result = HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: decisionSnapshot)
+    let allocationSnapshot = fetchedConfig.flatMap {
+        ExperimentAllocationSnapshot(trigger: trigger, config: $0, paywallInfo: paywallInfo)
+    }
+    let result = HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
     
     if let viewAndSession = result.viewAndSession {
-        return (.ready(viewAndSession), decisionSnapshot)
+        return .ready(viewAndSession)
     }
     
     if let reason = result.fallbackReason {
-        return (.noShow(.error(unavailableReason: reason)), decisionSnapshot)
+        return .noShow(.error(unavailableReason: reason))
     }
     
-    return (.noShow(.error(unavailableReason: nil)), decisionSnapshot)
+    return .noShow(.error(unavailableReason: nil))
 }
 
 /// Determines if loading state should be shown by checking actual download status

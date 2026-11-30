@@ -196,12 +196,14 @@ class ExperimentAllocationTracker {
     }
     
     @discardableResult
-    func recordDecision(trigger: String, paywallInfo: HeliumPaywallInfo?) -> Bool {
-        recordDecision(trigger: trigger, snapshot: ExperimentAllocationSnapshot.capture(trigger: trigger, paywallInfo: paywallInfo))
+    func recordDecision(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
+        recordDecision(trigger: trigger, snapshot: ExperimentAllocationSnapshot.capture(trigger: trigger, paywallInfo: paywallInfo), presentationContext: presentationContext)
     }
 
     @discardableResult
-    func recordDecision(trigger: String, snapshot: ExperimentAllocationSnapshot?) -> Bool {
+    func recordDecision(trigger: String, snapshot: ExperimentAllocationSnapshot?, presentationContext: PaywallPresentationContext) -> Bool {
+        // "No paywall" experiments are measured on presentPaywall triggers only.
+        guard presentationContext.isPresentPaywall else { return false }
         guard let snapshot, snapshot.generation == generation else { return false }
         return recordAllocation(trigger: trigger, snapshot: snapshot, atDecision: true)
     }
