@@ -472,7 +472,7 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(overridden["hlm_hasActiveStripeSubscription"] as? Bool, false)
     }
 
-    func testSavedEntitlementsFileWithNoActiveProductsCountsAsKnown() throws {
+    func testSavedEntitlementsFileCountsAsKnownUnlessAllSavedEntriesExpired() throws {
         let fileURL = try XCTUnwrap(heliumAppSupportDirectory)
             .appendingPathComponent(PaymentProviderConfig.stripe.entitlementsPersistenceFileName)
         try? FileManager.default.removeItem(at: fileURL)
@@ -492,6 +492,18 @@ final class CtxCompressionTests: XCTestCase {
         savedEmpty.configure()
         XCTAssertTrue(savedEmpty.hasKnownEntitlements)
         XCTAssertTrue(savedEmpty.cachedHeliumProductIds().isEmpty)
+
+        let expired = ProductEntitlement(
+            productId: "monthly",
+            priceId: "price_monthly",
+            subscriptionStartedAt: nil,
+            subscriptionExpiresAt: Date().addingTimeInterval(-60)
+        )
+        try JSONEncoder().encode(PersistedPaymentEntitlements(products: [expired])).write(to: fileURL)
+
+        let savedAllExpired = HeliumPaymentEntitlementsSource(provider: .stripe)
+        savedAllExpired.configure()
+        XCTAssertFalse(savedAllExpired.hasKnownEntitlements)
     }
 
     func testForPaywallIncludesStoreKitTraitsAndCustomerTraitsWin() throws {

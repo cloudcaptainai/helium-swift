@@ -27,6 +27,7 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
     private let lock = NSLock()
     private var cached: CachedSnapshot?
     private var persisted: [ProductEntitlement]?
+    private var persistedProducts: [ProductEntitlement] { persisted ?? [] }
     private var currentFetchTask: Task<Void, Never>?
     private var fetchId: UInt = 0
 
@@ -117,7 +118,7 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         lock.withLock {
             currentFetchTask?.cancel()
             currentFetchTask = nil
-            var products = cached?.products ?? persisted ?? []
+            var products = cached?.products ?? persistedProducts
             products.removeAll { $0.productId == productId }
             products.append(newEntitlement)
             cached = CachedSnapshot(
@@ -162,7 +163,7 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
     /// without triggering a fetch.
     func entitlements(forProductId productId: String) -> [ProductEntitlement] {
         lock.withLock {
-            let products = cached?.products ?? persisted ?? []
+            let products = cached?.products ?? persistedProducts
             return products.filter { $0.productId == productId }
         }
     }
@@ -171,14 +172,14 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         if let cached {
             return cached.activeHeliumProductIds
         }
-        return Set((persisted ?? []).filter { $0.isActive }.map { $0.heliumProductId })
+        return Set(persistedProducts.filter { $0.isActive }.map { $0.heliumProductId })
     }
 
     private var currentSubscriptionHeliumProductIds: Set<String> {
         if let cached {
             return cached.activeSubscriptionProductIds
         }
-        return Set((persisted ?? []).filter { $0.subscriptionExpiresAt != nil && $0.isActive }.map { $0.heliumProductId })
+        return Set(persistedProducts.filter { $0.subscriptionExpiresAt != nil && $0.isActive }.map { $0.heliumProductId })
     }
 
     func refreshIfNeeded() async {
@@ -257,8 +258,10 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
             return
         }
         let active = decoded.products.filter { $0.isActive }
+        // Saved subscriptions that have all expired may have renewed since, so wait for a lookup.
+        let allSavedExpired = active.isEmpty && !decoded.products.isEmpty
         lock.withLock {
-            persisted = active
+            persisted = allSavedExpired ? nil : active
         }
     }
 
@@ -266,7 +269,7 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         guard let fileURL = persistenceFileURL else { return }
 
         let encoded: Data? = lock.withLock {
-            let snapshot = PersistedPaymentEntitlements(products: persisted ?? [])
+            let snapshot = PersistedPaymentEntitlements(products: persistedProducts)
             return try? JSONEncoder().encode(snapshot)
         }
         guard let encoded else { return }
