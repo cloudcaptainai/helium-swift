@@ -394,6 +394,13 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(unconfigured["hlm_activePaddleProductIds"])
 
         source.configure()
+        let unknown = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unknown["hlm_hasActivePaddleSubscription"])
+        XCTAssertNil(unknown["hlm_activePaddleProductIds"])
+
         source.didCompletePurchase(productId: "lifetime", priceId: "pri_lifetime", subscriptionExpiresAt: nil)
 
         let configured = try HeliumUserTraits.forPaywall(
@@ -431,6 +438,13 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(unconfigured["hlm_activeStripeProductIds"])
 
         source.configure()
+        let unknown = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unknown["hlm_hasActiveStripeSubscription"])
+        XCTAssertNil(unknown["hlm_activeStripeProductIds"])
+
         source.didCompletePurchase(
             productId: "monthly",
             priceId: "price_monthly",

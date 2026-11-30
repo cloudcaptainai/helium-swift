@@ -74,6 +74,10 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         lock.withLock { cached != nil }
     }
 
+    var hasKnownEntitlements: Bool {
+        lock.withLock { cached != nil || persisted.contains { $0.isActive } }
+    }
+
     var hasFreshEntitlementsCache: Bool {
         lock.withLock { cached.map { !$0.needsRefresh } ?? false }
     }
