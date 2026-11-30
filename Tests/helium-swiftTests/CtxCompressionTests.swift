@@ -472,6 +472,28 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(overridden["hlm_hasActiveStripeSubscription"] as? Bool, false)
     }
 
+    func testSavedEntitlementsFileWithNoActiveProductsCountsAsKnown() throws {
+        let fileURL = try XCTUnwrap(heliumAppSupportDirectory)
+            .appendingPathComponent(PaymentProviderConfig.stripe.entitlementsPersistenceFileName)
+        try? FileManager.default.removeItem(at: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let neverSaved = HeliumPaymentEntitlementsSource(provider: .stripe)
+        neverSaved.configure()
+        XCTAssertFalse(neverSaved.hasKnownEntitlements)
+
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(PersistedPaymentEntitlements(products: [])).write(to: fileURL)
+
+        let savedEmpty = HeliumPaymentEntitlementsSource(provider: .stripe)
+        savedEmpty.configure()
+        XCTAssertTrue(savedEmpty.hasKnownEntitlements)
+        XCTAssertTrue(savedEmpty.cachedHeliumProductIds().isEmpty)
+    }
+
     func testForPaywallIncludesStoreKitTraitsAndCustomerTraitsWin() throws {
         let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
         HeliumIdentityManager.shared.setCustomUserTraits(.empty)
