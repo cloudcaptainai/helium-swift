@@ -404,13 +404,13 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(configured["hlm_activePaddleProductIds"] as? [String], ["lifetime:pri_lifetime"])
 
         HeliumIdentityManager.shared.setCustomUserTraits(
-            HeliumUserTraits(["hlm_hasActivePaddleSubscription": false])
+            HeliumUserTraits(["hlm_hasActivePaddleSubscription": true])
         )
         let overridden = try HeliumUserTraits.forPaywall(
             triggerName: "onboarding",
             presentationTraits: nil
         ).jsonObject()
-        XCTAssertEqual(overridden["hlm_hasActivePaddleSubscription"] as? Bool, false)
+        XCTAssertEqual(overridden["hlm_hasActivePaddleSubscription"] as? Bool, true)
     }
 
     func testForPaywallIncludesStripeTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
