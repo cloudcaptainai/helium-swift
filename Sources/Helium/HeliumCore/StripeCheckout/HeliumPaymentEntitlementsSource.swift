@@ -36,11 +36,12 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         self.provider = provider
     }
 
-    private(set) var isConfigured = false
+    private var _isConfigured = false
+    var isConfigured: Bool { lock.withLock { _isConfigured } }
     func configure() {
         let shouldConfigure: Bool = lock.withLock {
-            guard !isConfigured else { return false }
-            isConfigured = true
+            guard !_isConfigured else { return false }
+            _isConfigured = true
             return true
         }
         guard shouldConfigure else { return }

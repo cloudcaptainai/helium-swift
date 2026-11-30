@@ -183,16 +183,15 @@ extension HeliumUserTraits {
             "hlm_hasActiveAppStoreSubscription": !storeKitSnapshot.cachedSubscriptionProductIds().isEmpty,
             "hlm_activeAppStoreProductIds": storeKitSnapshot.cachedProductIds().sorted(),
         ]))
-        if let clientToken = HeliumFetchedConfigManager.shared.paddleClientToken, !clientToken.isEmpty {
-            let paddleSource = HeliumEntitlementsManager.shared.paddleEntitlementsSource
-            let productIds = paddleSource.cachedHeliumProductIds()
+        let paddleSource = HeliumEntitlementsManager.shared.paddleEntitlementsSource
+        if paddleSource.isConfigured {
             combined.merge(HeliumUserTraits([
                 "hlm_hasActivePaddleSubscription": !paddleSource.cachedSubscriptionHeliumProductIds().isEmpty,
-                "hlm_activePaddleProductIds": productIds.sorted(),
+                "hlm_activePaddleProductIds": paddleSource.cachedHeliumProductIds().sorted(),
             ]))
         }
-        if let stripeProducts = HeliumFetchedConfigManager.shared.getStripeProductsPriceMap(), !stripeProducts.isEmpty {
-            let stripeSource = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        let stripeSource = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        if stripeSource.isConfigured {
             combined.merge(HeliumUserTraits([
                 "hlm_hasActiveStripeSubscription": !stripeSource.cachedSubscriptionHeliumProductIds().isEmpty,
                 "hlm_activeStripeProductIds": stripeSource.cachedHeliumProductIds().sorted(),

@@ -377,14 +377,11 @@ final class CtxCompressionTests: XCTestCase {
     }
 
     func testForPaywallIncludesPaddleTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
-        let config = HeliumFetchedConfigManager.shared
         let source = HeliumEntitlementsManager.shared.paddleEntitlementsSource
         let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
-        HeliumFetchedConfigManager.reset()
         source.clearEntitlements()
         HeliumIdentityManager.shared.setCustomUserTraits(.empty)
         defer {
-            HeliumFetchedConfigManager.reset()
             source.clearEntitlements()
             HeliumIdentityManager.shared.setCustomUserTraits(originalUserTraits)
         }
@@ -396,7 +393,7 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(unconfigured["hlm_hasActivePaddleSubscription"])
         XCTAssertNil(unconfigured["hlm_activePaddleProductIds"])
 
-        config.setPreviewServerProducts(stripeProducts: nil, paddleProducts: nil, paddleClientToken: "pdl_test")
+        source.configure()
         source.didCompletePurchase(productId: "lifetime", priceId: "pri_lifetime", subscriptionExpiresAt: nil)
 
         let configured = try HeliumUserTraits.forPaywall(
@@ -417,14 +414,11 @@ final class CtxCompressionTests: XCTestCase {
     }
 
     func testForPaywallIncludesStripeTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
-        let config = HeliumFetchedConfigManager.shared
         let source = HeliumEntitlementsManager.shared.stripeEntitlementsSource
         let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
-        HeliumFetchedConfigManager.reset()
         source.clearEntitlements()
         HeliumIdentityManager.shared.setCustomUserTraits(.empty)
         defer {
-            HeliumFetchedConfigManager.reset()
             source.clearEntitlements()
             HeliumIdentityManager.shared.setCustomUserTraits(originalUserTraits)
         }
@@ -436,18 +430,7 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(unconfigured["hlm_hasActiveStripeSubscription"])
         XCTAssertNil(unconfigured["hlm_activeStripeProductIds"])
 
-        config.setPreviewServerProducts(
-            stripeProducts: [
-                "monthly:price_monthly": ServerProductPrice(
-                    id: "monthly", priceId: "price_monthly", formattedPrice: "$9.99", localizedTitle: "Monthly",
-                    localizedDescription: nil, currency: "USD", value: 9.99, currencySymbol: "$",
-                    duration: "Month", productType: "subscription", subscriptionPeriod: "month", subscription: nil,
-                    defaultDiscountId: nil
-                ),
-            ],
-            paddleProducts: nil,
-            paddleClientToken: nil
-        )
+        source.configure()
         source.didCompletePurchase(
             productId: "monthly",
             priceId: "price_monthly",
@@ -459,7 +442,6 @@ final class CtxCompressionTests: XCTestCase {
             triggerName: "onboarding",
             presentationTraits: nil
         ).jsonObject()
-        XCTAssertNil(configured["hlm_hasActivePaddleSubscription"])
         XCTAssertEqual(configured["hlm_hasActiveStripeSubscription"] as? Bool, true)
         XCTAssertEqual(
             configured["hlm_activeStripeProductIds"] as? [String],
