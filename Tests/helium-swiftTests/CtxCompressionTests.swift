@@ -416,6 +416,66 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(overridden["hlm_hasActivePaddleSubscription"] as? Bool, false)
     }
 
+    func testForPaywallIncludesStripeTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
+        let config = HeliumFetchedConfigManager.shared
+        let source = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
+        HeliumFetchedConfigManager.reset()
+        source.clearEntitlements()
+        HeliumIdentityManager.shared.setCustomUserTraits(.empty)
+        defer {
+            HeliumFetchedConfigManager.reset()
+            source.clearEntitlements()
+            HeliumIdentityManager.shared.setCustomUserTraits(originalUserTraits)
+        }
+
+        let unconfigured = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unconfigured["hlm_hasActiveStripeSubscription"])
+        XCTAssertNil(unconfigured["hlm_activeStripeProductIds"])
+
+        config.setPreviewServerProducts(
+            stripeProducts: [
+                "monthly:price_monthly": ServerProductPrice(
+                    id: "monthly", priceId: "price_monthly", formattedPrice: "$9.99", localizedTitle: "Monthly",
+                    localizedDescription: nil, currency: "USD", value: 9.99, currencySymbol: "$",
+                    duration: "Month", productType: "subscription", subscriptionPeriod: "month", subscription: nil,
+                    defaultDiscountId: nil
+                ),
+            ],
+            paddleProducts: nil,
+            paddleClientToken: nil
+        )
+        source.didCompletePurchase(
+            productId: "monthly",
+            priceId: "price_monthly",
+            subscriptionExpiresAt: Date().addingTimeInterval(60 * 60 * 24)
+        )
+        source.didCompletePurchase(productId: "lifetime", priceId: "price_lifetime", subscriptionExpiresAt: nil)
+
+        let configured = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(configured["hlm_hasActivePaddleSubscription"])
+        XCTAssertEqual(configured["hlm_hasActiveStripeSubscription"] as? Bool, true)
+        XCTAssertEqual(
+            configured["hlm_activeStripeProductIds"] as? [String],
+            ["lifetime:price_lifetime", "monthly:price_monthly"]
+        )
+
+        HeliumIdentityManager.shared.setCustomUserTraits(
+            HeliumUserTraits(["hlm_hasActiveStripeSubscription": false])
+        )
+        let overridden = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertEqual(overridden["hlm_hasActiveStripeSubscription"] as? Bool, false)
+    }
+
     func testForPaywallIncludesStoreKitTraitsAndCustomerTraitsWin() throws {
         let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
         HeliumIdentityManager.shared.setCustomUserTraits(.empty)

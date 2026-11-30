@@ -191,6 +191,13 @@ extension HeliumUserTraits {
                 "hlm_activePaddleProductIds": productIds.sorted(),
             ]))
         }
+        if let stripeProducts = HeliumFetchedConfigManager.shared.getStripeProductsPriceMap(), !stripeProducts.isEmpty {
+            let stripeSource = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+            combined.merge(HeliumUserTraits([
+                "hlm_hasActiveStripeSubscription": !stripeSource.cachedSubscriptionHeliumProductIds().isEmpty,
+                "hlm_activeStripeProductIds": stripeSource.cachedHeliumProductIds().sorted(),
+            ]))
+        }
         combined.merge(HeliumIdentityManager.shared.getUserTraits())
         if let presentationTraits {
             combined.merge(presentationTraits)
