@@ -75,7 +75,6 @@ public extension ProductEvent {
 // MARK: - Lifecycle Events
 
 /// Event fired when a paywall is displayed to the user
-/// Fired when a paywall becomes visible.
 public struct PaywallOpenEvent: PaywallContextEvent {
     /// The trigger identifier that caused this paywall to be shown
     /// - Note: Corresponds to trigger key in Helium dashboard (e.g., "premium_upgrade", "onboarding")
@@ -147,7 +146,6 @@ public struct PaywallOpenEvent: PaywallContextEvent {
 }
 
 /// Event fired when a paywall is closed
-/// Fired when a paywall closes.
 public struct PaywallCloseEvent: PaywallContextEvent {
     /// The trigger identifier for the paywall that was closed
     /// - Note: Corresponds to trigger key in Helium dashboard
