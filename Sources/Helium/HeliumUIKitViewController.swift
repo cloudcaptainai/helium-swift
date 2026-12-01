@@ -13,10 +13,13 @@ public class HeliumPaywallPresentationState: ObservableObject {
     
     let viewType: PaywallOpenViewType
     weak var heliumViewController: HeliumViewController? = nil
+    var isOpen: Bool = false // only used by .embedded and .triggered
     var isInline: Bool { viewType != .presented }
     
-    init(viewType: PaywallOpenViewType) {
+    private let useAppearanceToSetIsOpen: Bool
+    init(viewType: PaywallOpenViewType, useAppearanceToSetIsOpen: Bool = false) {
         self.viewType = viewType
+        self.useAppearanceToSetIsOpen = useAppearanceToSetIsOpen
     }
     
 }
@@ -24,7 +27,10 @@ public class HeliumPaywallPresentationState: ObservableObject {
 // Use EnvironmentKey so can provide a default value in case paywallPresentationState not set,
 // like when using upsell widget directly instead of HeliumViewController.
 private struct HeliumPaywallPresentationStateKey: EnvironmentKey {
-    static let defaultValue = HeliumPaywallPresentationState(viewType: .embedded)
+    // Rely on HeliumViewController/DynamicPaywallModifier if possible to manage isOpen
+    // state but if that's not available (ex: the paywall presentation is handled externally)
+    // then just use onAppear/onDisappear
+    static let defaultValue: HeliumPaywallPresentationState = HeliumPaywallPresentationState(viewType: .embedded, useAppearanceToSetIsOpen: true)
 }
 extension EnvironmentValues {
     var paywallPresentationState: HeliumPaywallPresentationState {
