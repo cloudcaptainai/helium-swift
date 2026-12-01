@@ -621,7 +621,7 @@ final class PaywallSkipTests: HeliumTestCase {
         }
     }
 
-    func testSecondTryOpenEnrollsOnlyRegularExperiments() throws {
+    func testSecondTryOpenNeverEnrollsAndBasePresentationStillEnrolls() throws {
         for flagged in [false, true] {
             ExperimentAllocationTracker.shared.reset()
             let config = try experimentConfig(shouldShow: true, hasNoPaywallArm: flagged)
@@ -636,7 +636,18 @@ final class PaywallSkipTests: HeliumTestCase {
             HeliumActionsDelegate(paywallInfo: info, paywallSession: session, trigger: "checkout")
                 .logImpression(viewType: .presented, fallbackReason: nil)
             waitForEventDispatch { self.mockDelegate.receivedEvents.dropFirst(start).contains { $0 is PaywallOpenEvent } }
-            XCTAssertEqual(mockDelegate.receivedEvents.dropFirst(start).filter { $0 is UserAllocatedEvent }.count, flagged ? 0 : 1)
+            XCTAssertEqual(mockDelegate.receivedEvents.dropFirst(start).filter { $0 is UserAllocatedEvent }.count, 0)
+            XCTAssertEqual(config.extractExperimentInfo(trigger: "checkout")?.isEnrolled, false)
+
+            context.isSecondTry = false
+            let baseSession = PaywallSession(trigger: "checkout", paywallInfo: info, fallbackType: .notFallback, presentationContext: context)
+            let baseStart = mockDelegate.receivedEvents.count
+            XCTAssertEqual(ExperimentAllocationTracker.shared.recordDecision(trigger: "checkout", paywallInfo: info, presentationContext: context), flagged)
+            HeliumActionsDelegate(paywallInfo: info, paywallSession: baseSession, trigger: "checkout")
+                .logImpression(viewType: .presented, fallbackReason: nil)
+            waitForEventDispatch { self.mockDelegate.receivedEvents.dropFirst(baseStart).contains { $0 is PaywallOpenEvent } }
+            XCTAssertEqual(mockDelegate.receivedEvents.dropFirst(baseStart).filter { $0 is UserAllocatedEvent }.count, 1)
+            XCTAssertEqual(config.extractExperimentInfo(trigger: "checkout")?.isEnrolled, true)
         }
     }
 

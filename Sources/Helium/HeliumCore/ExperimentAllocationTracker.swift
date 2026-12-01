@@ -177,7 +177,7 @@ class ExperimentAllocationTracker {
     }
 
     func recordOpen(paywallSession: PaywallSession, isFallback: Bool) {
-        guard !isFallback, !paywallSession.isFallback else {
+        guard !isFallback, !paywallSession.isFallback, !paywallSession.isSecondTry else {
             return
         }
         recordAllocation(trigger: paywallSession.trigger, atDecision: false, paywallSession: paywallSession)
