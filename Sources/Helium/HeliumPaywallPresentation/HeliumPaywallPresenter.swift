@@ -93,9 +93,9 @@ class HeliumPaywallPresenter {
         }
     }
     
-    private func paywallEntitlementsCheck(trigger: String, context: PaywallPresentationContext, paywallInfo: HeliumPaywallInfo? = nil) async -> Bool {
+    private func paywallEntitlementsCheck(trigger: String, context: PaywallPresentationContext) async -> Bool {
         if context.config.dontShowIfAlreadyEntitled {
-            let skipIt = await HeliumEntitlementsManager.shared.hasEntitlementForPaywall(trigger: trigger, considerAssociatedSubscriptions: false, paywallInfo: paywallInfo)
+            let skipIt = await HeliumEntitlementsManager.shared.hasEntitlementForPaywall(trigger: trigger, considerAssociatedSubscriptions: false)
             if skipIt == true {
                 return true
             }
@@ -152,28 +152,10 @@ class HeliumPaywallPresenter {
                 releasePresentationClaim(claim)
                 return
             }
-            let checkedPaywallInfo = Helium.shared.paywallsLoaded() ?
-                HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger) ?? HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger) : nil
-            var alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext, paywallInfo: checkedPaywallInfo)
+            let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext)
             guard requestIsValid() else {
                 releasePresentationClaim(claim)
                 return
-            }
-            let resolvedPaywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
-            if skipPaywallIfNeeded(trigger: trigger, paywallInfo: resolvedPaywallInfo, presentationContext: presentationContext) {
-                releasePresentationClaim(claim)
-                return
-            }
-            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: resolvedPaywallInfo, presentationContext: presentationContext)
-            if HeliumFetchedConfigManager.shared.extractExperimentInfo(trigger: trigger)?.hasNoPaywallArm == true,
-               checkedPaywallInfo?.paywallUUID != resolvedPaywallInfo?.paywallUUID ||
-               checkedPaywallInfo?.paywallID != resolvedPaywallInfo?.paywallID ||
-               checkedPaywallInfo?.productIdsIncludingWebProductIds != resolvedPaywallInfo?.productIdsIncludingWebProductIds {
-                alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext, paywallInfo: resolvedPaywallInfo)
-                guard requestIsValid() else {
-                    releasePresentationClaim(claim)
-                    return
-                }
             }
             if alreadyEntitled {
                 handleAlreadyEntitledSkip(trigger: trigger, context: presentationContext)
@@ -310,23 +292,8 @@ class HeliumPaywallPresenter {
         }
         ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: context)
 
-        let checkedPaywallInfo = Helium.shared.paywallsLoaded() ?
-            HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger) ?? HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger) : nil
-        var alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context, paywallInfo: checkedPaywallInfo)
+        let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context)
         guard requestIsValid() else { return }
-        let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
-        if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: context) {
-            hideUpsell()
-            return
-        }
-        ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: context)
-        if HeliumFetchedConfigManager.shared.extractExperimentInfo(trigger: trigger)?.hasNoPaywallArm == true,
-           checkedPaywallInfo?.paywallUUID != paywallInfo?.paywallUUID ||
-           checkedPaywallInfo?.paywallID != paywallInfo?.paywallID ||
-           checkedPaywallInfo?.productIdsIncludingWebProductIds != paywallInfo?.productIdsIncludingWebProductIds {
-            alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context, paywallInfo: paywallInfo)
-            guard requestIsValid() else { return }
-        }
         if alreadyEntitled {
             handleAlreadyEntitledSkip(trigger: trigger, context: context)
             hideUpsell()

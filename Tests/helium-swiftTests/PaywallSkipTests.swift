@@ -204,10 +204,6 @@ final class PaywallSkipTests: HeliumTestCase {
         injectConfig(try experimentConfig(shouldShow: true, hasNoPaywallArm: true))
         NotificationCenter.default.post(name: NSNotification.Name("HeliumConfigDownloadComplete"), object: nil)
         wait(for: [started], timeout: 3)
-        var replacement = try experimentConfig()
-        replacement.triggerToPaywalls["checkout"]?.experimentID = "experiment-B"
-        replacement.triggerToPaywalls["checkout"]?.experimentInfo?["experimentId"] = JSON("experiment-B")
-        injectConfig(replacement)
 
         let released = expectation(description: "Release after loading timeout")
         Task { @MainActor in
@@ -216,13 +212,15 @@ final class PaywallSkipTests: HeliumTestCase {
             released.fulfill()
         }
         wait(for: [released], timeout: 4)
-        waitForEventDispatch { self.mockDelegate.receivedEvents.contains { $0 is PaywallSkippedEvent } }
+        waitForEventDispatch { self.mockDelegate.receivedEvents.contains { $0 is PaywallOpenEvent } }
         drainMainActor()
 
         let allocations = mockDelegate.receivedEvents.compactMap { $0 as? UserAllocatedEvent }
-        XCTAssertEqual(allocations.map { $0.experimentInfo.experimentId }, ["exp-flow", "experiment-B"])
-        XCTAssertFalse(mockDelegate.receivedEvents.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent })
+        XCTAssertEqual(allocations.map { $0.experimentInfo.experimentId }, ["exp-flow"])
+        XCTAssertEqual(mockDelegate.receivedEvents.filter { $0 is PaywallOpenEvent }.count, 1)
+        XCTAssertFalse(mockDelegate.receivedEvents.contains { $0 is PaywallSkippedEvent || $0 is PaywallOpenFailedEvent })
         XCTAssertTrue(root.presentedViewController === loading)
+        XCTAssertFalse(loading.isLoading)
     }
 
     @MainActor
@@ -850,59 +848,12 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
-    func testRegularModalResolvesLatestConfigAfterEntitlementCheck() throws {
-        try assertModalResolvesLatestConfigAfterEntitlementCheck(hasNoPaywallArm: false)
-    }
-
-    @MainActor
     func testResetDuringEntitlementWaitCannotEnrollOrRenderDismissedRequest() throws {
         for loading in [false, true] {
             for shouldShow in [false, true] {
                 try assertAssignmentDuringEntitlementWait(loading: loading, replacementShouldShow: shouldShow, entitled: true, resetDuringWait: true)
             }
         }
-    }
-
-    @MainActor
-    func testNoPaywallRefreshChecksResolvedProductsWhenOnlyAIsOwned() throws {
-        for loading in [false, true] {
-            try assertAssignmentDuringEntitlementWait(loading: loading, replacementShouldShow: true, entitled: true, distinctProducts: true)
-        }
-    }
-
-    @MainActor
-    func testNoPaywallRefreshChecksResolvedProductsWhenOnlyBIsOwned() throws {
-        for loading in [false, true] {
-            try assertAssignmentDuringEntitlementWait(loading: loading, replacementShouldShow: true, entitled: false, distinctProducts: true)
-        }
-    }
-
-    @MainActor
-    func testRegularRefreshKeepsEntitlementOrderingWithDistinctProducts() throws {
-        for loading in [false, true] {
-            for entitled in [false, true] {
-                try assertAssignmentDuringEntitlementWait(loading: loading, replacementShouldShow: true, replacementHasNoPaywallArm: false, entitled: entitled, distinctProducts: true)
-            }
-        }
-    }
-
-    @MainActor
-    func testEntitledRegularDecisionEnrollsNoPaywallAssignmentAfterRefresh() throws {
-        for loading in [false, true] {
-            for shouldShow in [false, true] {
-                try assertAssignmentDuringEntitlementWait(loading: loading, replacementShouldShow: shouldShow, entitled: true)
-            }
-        }
-    }
-
-    @MainActor
-    func testRegularLoadingResolvesNoPaywallShowAfterEntitlementWait() throws {
-        try assertAssignmentDuringEntitlementWait(loading: true, replacementShouldShow: true, entitled: false)
-    }
-
-    @MainActor
-    func testRegularLoadingResolvesRegularAssignmentAfterEntitlementWait() throws {
-        try assertAssignmentDuringEntitlementWait(loading: true, replacementShouldShow: true, replacementHasNoPaywallArm: false, entitled: false)
     }
 
     @MainActor
@@ -1016,85 +967,6 @@ final class PaywallSkipTests: HeliumTestCase {
             }
         }
         XCTAssertFalse(events.contains { $0 is PaywallOpenFailedEvent })
-    }
-
-    @MainActor
-    func testPresentPaywallEnrollsFlaggedShowAssignmentResolvedAfterEntitlementCheck() throws {
-        try assertModalResolvesLatestConfigAfterEntitlementCheck(hasNoPaywallArm: true)
-    }
-
-    @MainActor
-    private func assertModalResolvesLatestConfigAfterEntitlementCheck(hasNoPaywallArm: Bool) throws {
-        Helium.shared.markInitializedForTesting()
-        var config = try experimentConfig(shouldShow: true)
-        config.triggerToPaywalls["checkout"]?.modelID = "model-A"
-        config.triggerToPaywalls["checkout"]?.productsOfferedIOS = ["renderable.product"]
-        config.triggerToPaywalls["checkout"]?.resolvedConfig = AnyCodable([
-            "baseStack": ["componentProps": ["bundleURL": "https://cdn.example.com/bundles/bundle_regular_modal.html"]]
-        ] as [String: Any])
-        config.triggerToPaywalls["original_alias"] = config.triggerToPaywalls["checkout"]
-        injectConfig(config)
-        let started = expectation(description: "Regular modal waiting for entitlement")
-        let source = SuspendedPaywallEntitlementsSource(started: started)
-        Helium.config.thirdPartyEntitlementsSource = source
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
-        let root = UIViewController()
-        window.rootViewController = root
-        window.makeKeyAndVisible()
-        defer {
-            Helium.config.thirdPartyEntitlementsSource = nil
-            Task { await source.release() }
-            _ = HeliumPaywallPresenter.shared.hideUpsell(animated: false)
-            drainMainActor()
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        Helium.shared.presentPaywall(
-            trigger: "checkout",
-            config: PaywallPresentationConfig(presentFromViewController: root, dontShowIfAlreadyEntitled: true),
-            onPaywallNotShown: { _ in }
-        )
-        wait(for: [started], timeout: 3)
-        drainMainActor()
-        XCTAssertFalse(mockDelegate.receivedEvents.contains { $0 is UserAllocatedEvent || $0 is PaywallOpenEvent })
-        var replacement = try experimentConfig(shouldShow: true, hasNoPaywallArm: hasNoPaywallArm)
-        replacement.triggerToPaywalls["checkout"]?.experimentID = "experiment-B"
-        replacement.triggerToPaywalls["checkout"]?.experimentInfo?["experimentId"] = JSON("experiment-B")
-        replacement.triggerToPaywalls["checkout"]?.modelID = "model-B"
-        replacement.triggerToPaywalls["checkout"]?.productsOfferedIOS = ["renderable.product"]
-        replacement.triggerToPaywalls["checkout"]?.resolvedConfig = config.triggerToPaywalls["checkout"]?.resolvedConfig ?? AnyCodable([:])
-        injectConfig(replacement)
-        Task { await source.release() }
-        waitForEventDispatch { self.mockDelegate.receivedEvents.contains { $0 is PaywallOpenEvent } }
-        XCTAssertFalse(try XCTUnwrap(root.presentedViewController as? HeliumViewController).isFallback)
-        XCTAssertEqual(mockDelegate.receivedEvents.filter { $0 is PaywallOpenEvent }.count, 1)
-        XCTAssertEqual(mockDelegate.receivedEvents.filter { $0 is UserAllocatedEvent }.count, 1)
-        let allocation = try XCTUnwrap(mockDelegate.receivedEvents.compactMap { $0 as? UserAllocatedEvent }.first)
-        XCTAssertEqual(allocation.experimentInfo.experimentId, "experiment-B")
-        XCTAssertEqual(allocation.experimentInfo.allTriggers, ["checkout"])
-
-        let session = try XCTUnwrap(root.presentedViewController as? HeliumViewController).paywallSession
-        let open = try XCTUnwrap(mockDelegate.receivedEvents.compactMap { $0 as? PaywallOpenEvent }.first)
-        let enrollmentAndOpen = mockDelegate.receivedEvents.filter { $0 is UserAllocatedEvent || $0 is PaywallOpenEvent }
-        XCTAssertTrue(enrollmentAndOpen.first is UserAllocatedEvent)
-        ExperimentAllocationTracker.shared.recordOpen(paywallSession: session, isFallback: false)
-        drainMainActor()
-        XCTAssertEqual(mockDelegate.receivedEvents.filter { $0 is UserAllocatedEvent }.count, 1)
-        let loggedAllocation = HeliumAnalyticsManager.shared.buildLoggedEvent(for: allocation, paywallSession: session)
-        let loggedOpen = HeliumAnalyticsManager.shared.buildLoggedEvent(for: open, paywallSession: session)
-        XCTAssertEqual(loggedAllocation.heliumPaywallSessionId, session.sessionId)
-        XCTAssertEqual(loggedOpen.heliumPaywallSessionId, session.sessionId)
-        XCTAssertEqual(loggedAllocation.experimentID, "experiment-B")
-        XCTAssertEqual(loggedOpen.experimentID, loggedAllocation.experimentID)
-        XCTAssertEqual(loggedOpen.experimentInfo?.experimentId, "experiment-B")
-        XCTAssertEqual(loggedOpen.experimentInfo?.allTriggers, ["checkout"])
-        XCTAssertEqual(loggedOpen.experimentInfo?.isEnrolled, true)
-        XCTAssertEqual(loggedOpen.experimentInfo?.enrolledAt, allocation.experimentInfo.enrolledAt)
-        XCTAssertEqual(loggedOpen.experimentInfo?.enrolledTrigger, "checkout")
-        XCTAssertEqual(loggedAllocation.fetchedConfigId, replacement.fetchedConfigID)
-        XCTAssertEqual(loggedOpen.fetchedConfigId, loggedAllocation.fetchedConfigId)
-        XCTAssertEqual(loggedAllocation.modelID, "model-B")
-        XCTAssertEqual(loggedOpen.modelID, loggedAllocation.modelID)
     }
 
     func testFirstOpenSessionEventsUseCurrentEnrollment() throws {
