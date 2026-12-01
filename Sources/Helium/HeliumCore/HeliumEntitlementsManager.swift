@@ -292,10 +292,11 @@ actor HeliumEntitlementsManager {
     
     func hasEntitlementForPaywall(
         trigger: String,
-        considerAssociatedSubscriptions: Bool
+        considerAssociatedSubscriptions: Bool,
+        paywallInfo: HeliumPaywallInfo? = nil
     ) async -> Bool? {
         // If paywalls haven't loaded yet, use persisted trigger entitlement if available (which cached should reflect)
-        if !Helium.shared.paywallsLoaded() {
+        if paywallInfo == nil && !Helium.shared.paywallsLoaded() {
             let cachedResult = cache.entitledForTrigger[trigger]
             if !considerAssociatedSubscriptions {
                 return cachedResult
@@ -308,7 +309,7 @@ actor HeliumEntitlementsManager {
             }
         }
 
-        let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger) ?? HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger)
+        let paywallInfo = paywallInfo ?? HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger) ?? HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger)
 
         let productIds = paywallInfo?.productIdsIncludingWebProductIds ?? []
 
@@ -785,4 +786,3 @@ actor HeliumEntitlementsManager {
         }
     }
 }
-
