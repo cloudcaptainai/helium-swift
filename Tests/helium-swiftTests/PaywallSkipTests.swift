@@ -95,6 +95,21 @@ final class PaywallSkipTests: HeliumTestCase {
         }
     }
 
+    func testMissingProductDiagnosticsIncludeSkipEntries() throws {
+        var config = try experimentConfig()
+        var show = makeTestPaywallInfo(trigger: "show")
+        show.productsOfferedIOS = []
+        config.triggerToPaywalls["show"] = show
+        config.triggerToPaywalls["with_products"] = makeTestPaywallInfo(trigger: "with_products")
+        XCTAssertEqual(Set(config.getTriggersWithMissingProducts()), Set(["checkout", "show"]))
+    }
+
+    func testMissingProductDiagnosticsAreEmptyWithoutMissingProducts() {
+        XCTAssertTrue(makeTestConfig(triggers: [:]).getTriggersWithMissingProducts().isEmpty)
+        let config = makeTestConfig(triggers: ["show": makeTestPaywallInfo(trigger: "show")])
+        XCTAssertTrue(config.getTriggersWithMissingProducts().isEmpty)
+    }
+
     func testDeprecatedViewSkipsInsteadOfReturningConfiguredFallback() throws {
         try configureFallbackView()
         injectConfig(try experimentConfig())

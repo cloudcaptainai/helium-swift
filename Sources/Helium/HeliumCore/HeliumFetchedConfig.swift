@@ -895,7 +895,9 @@ public class HeliumFetchedConfigManager {
         completion(.success(newConfig, metrics))
         guard updateDownloadState(.downloadSuccess, resetCountAtStart: resetCountAtStart) else { return }
         
-        let triggersMissingProducts = newConfig.getTriggersWithMissingProducts()
+        let triggersMissingProducts = newConfig.getTriggersWithMissingProducts().filter {
+            newConfig.triggerToPaywalls[$0]?.shouldShow != false
+        }
         if !triggersMissingProducts.isEmpty {
             HeliumLogger.log(.error, category: .config, "‼️⚠️‼️ Some triggers have missing iOS products ‼️⚠️‼️", metadata: ["triggers": triggersMissingProducts.joined(separator: ", ")])
         }
