@@ -211,7 +211,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                     let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
                     let traits = try XCTUnwrap(payload["customPaywallTraits"] as? [String: Any])
                     XCTAssertEqual(traits["trigger"] as? String, session.trigger)
-                    XCTAssertNotNil(traits["hlm_hasActivePaddleSubscription"] as? Bool)
+                    XCTAssertNotNil(traits["hlm_hasActiveAppStoreSubscription"] as? Bool)
                     XCTAssertEqual(traits["cohort"] as? String, "presentation")
                     XCTAssertEqual(traits["source"] as? String, "account")
                     XCTAssertEqual(traits["score"] as? Int, 3)
