@@ -39,7 +39,6 @@ struct DynamicWebView: View {
     @State private var terminationReloadStartedAt: Date? = nil
     @State private var pendingTerminationRecovery: ProcessTerminationRecovery? = nil
     @State private var loadToken = UUID().uuidString
-    @State private var isVisible = false
     @State private var webView: WKWebView? = nil
     @State private var injectedTraits: HeliumUserTraits?
     @State private var showControlPanel = false
@@ -160,15 +159,10 @@ struct DynamicWebView: View {
            }
        }
        .onAppear {
-           isVisible = true
            viewLoadStartTime = Date()
-           loadWebView(useBackup: fileLoadAttempt == .backupLoad)
+           loadWebView()
        }
        .onDisappear {
-           isVisible = false
-           if webView == nil {
-               loadToken = UUID().uuidString
-           }
            webView?.stopLoading()
       }
       .onReceive(NotificationCenter.default.publisher(for: .webViewContentLoaded)) { res in
@@ -255,7 +249,6 @@ struct DynamicWebView: View {
 
     @MainActor
     private func loadWebView(useBackup: Bool = false) {
-        guard isVisible else { return }
         let session = actionsDelegate.delegate.paywallSession
         if webView != nil {
             if let injectedTraits, ActivePaywallSessions.traits(sessionId: session.sessionId) == nil {

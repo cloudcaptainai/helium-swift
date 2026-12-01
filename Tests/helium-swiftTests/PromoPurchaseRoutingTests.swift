@@ -48,23 +48,16 @@ final class PromoPurchaseRoutingTests: HeliumTestCase {
     }
 
     @MainActor
-    func testClosingOrFailingToRenderClearsTheActiveStateWithoutPaddleProducts() async {
+    func testClosingOrFailingToRenderClearsTheActiveStateWithoutPaddleProducts() async throws {
         for renderFailed in [false, true] {
             let session = makeSession()
             defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
-            let opened = expectation(description: "Paywall open delivered")
-            let ended = expectation(description: "Terminal paywall event delivered")
-            let context = makeTestContext(eventHandlers: PaywallEventHandlers()
-                .onOpen { _ in opened.fulfill() }
-                .onClose { _ in ended.fulfill() }
-                .onOpenFailed { _ in ended.fulfill() })
             HeliumPaywallDelegateWrapper.shared.fireEvent(
                 PaywallOpenEvent(triggerName: session.trigger, paywallName: "test_paywall", viewType: .presented, secondTry: false),
                 paywallSession: session,
-                overridePresentationContext: context,
                 sendToAnalytics: false
             )
-            await fulfillment(of: [opened], timeout: 1)
+            try await waitForSessionState { ActivePaywallSessions.isOpen(sessionId: session.sessionId) }
             XCTAssertTrue(ActivePaywallSessions.isOpen(sessionId: session.sessionId))
             ActivePaywallSessions.publishTraits(HeliumUserTraits(["cohort": "first"]), sessionId: session.sessionId)
 
@@ -83,12 +76,22 @@ final class PromoPurchaseRoutingTests: HeliumTestCase {
             HeliumPaywallDelegateWrapper.shared.fireEvent(
                 terminalEvent,
                 paywallSession: session,
-                overridePresentationContext: context,
                 sendToAnalytics: false
             )
-            await fulfillment(of: [ended], timeout: 1)
+            try await waitForSessionState {
+                !ActivePaywallSessions.isOpen(sessionId: session.sessionId)
+                    && ActivePaywallSessions.traits(sessionId: session.sessionId) == nil
+            }
             XCTAssertFalse(ActivePaywallSessions.isOpen(sessionId: session.sessionId))
             XCTAssertNil(ActivePaywallSessions.traits(sessionId: session.sessionId))
+        }
+    }
+
+    @MainActor
+    private func waitForSessionState(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(1)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
         }
     }
 

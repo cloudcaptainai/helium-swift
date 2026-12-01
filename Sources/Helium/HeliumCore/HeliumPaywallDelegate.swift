@@ -319,14 +319,6 @@ class HeliumPaywallDelegateWrapper {
         sendToAnalytics: Bool = true
     ) {
         Task { @MainActor in
-            if event is PaywallOpenEvent, let paywallSession {
-                ActivePaywallSessions.markOpen(sessionId: paywallSession.sessionId)
-                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
-            }
-            if (event is PaywallCloseEvent || event is PaywallOpenFailedEvent), let paywallSession {
-                ActivePaywallSessions.remove(sessionId: paywallSession.sessionId)
-                PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: paywallSession.sessionId)
-            }
             let context = overridePresentationContext ?? paywallSession?.presentationContext
             
             // First, call the event service if configured (from session context)
@@ -390,11 +382,22 @@ class HeliumPaywallDelegateWrapper {
             HeliumPaywallPresenter.shared.markSessionAsEntitled(sessionId: sessionId, event: entitledEvent)
         }
 
-        if event is PaywallCloseEvent, let paywallSession {
+        if (event is PaywallCloseEvent || event is PaywallOpenFailedEvent), let paywallSession {
             Task { @MainActor in
-                PaddleCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
-                StripeCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
-                WebCheckoutPresenter.closeCheckout(forClosedPaywallSessionId: paywallSession.sessionId)
+                if event is PaywallCloseEvent {
+                    PaddleCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
+                    StripeCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
+                    WebCheckoutPresenter.closeCheckout(forClosedPaywallSessionId: paywallSession.sessionId)
+                }
+                ActivePaywallSessions.remove(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: paywallSession.sessionId)
+            }
+        }
+
+        if event is PaywallOpenEvent, let paywallSession {
+            Task { @MainActor in
+                ActivePaywallSessions.markOpen(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
             }
         }
     }
