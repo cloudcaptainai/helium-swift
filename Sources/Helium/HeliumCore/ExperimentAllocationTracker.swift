@@ -172,7 +172,7 @@ class ExperimentAllocationTracker {
     @discardableResult
     func recordDecision(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
         // "No paywall" experiments are measured on presentPaywall triggers only.
-        guard presentationContext.isPresentPaywall else { return false }
+        guard presentationContext.isPresentPaywall, !presentationContext.isSecondTry else { return false }
         return recordAllocation(trigger: trigger, paywallInfo: paywallInfo, atDecision: true)
     }
 
