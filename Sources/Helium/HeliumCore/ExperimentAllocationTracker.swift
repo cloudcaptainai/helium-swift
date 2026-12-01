@@ -28,14 +28,6 @@ struct StoredAllocation: Codable {
     }
 }
 
-private struct StoredAllocationEntry: Decodable {
-    let value: StoredAllocation?
-
-    init(from decoder: Decoder) {
-        value = try? StoredAllocation(from: decoder)
-    }
-}
-
 /// Manages experiment allocation event tracking across all presentation types
 /// - Note: Ensures UserAllocatedEvent fires only when user gets a new allocation or 
 ///   when experiment details change for the user (by Helium persistent ID)
@@ -57,18 +49,20 @@ class ExperimentAllocationTracker {
         heliumAppSupportDirectory?.appendingPathComponent(allocationsFileName)
     }
     
-    func loadStoredAllocations() {
-        var allocations: [String: StoredAllocation] = [:]
+    /// Loads stored allocations from UserDefaults or the file backup.
+    private func loadStoredAllocations() {
+        // Try UserDefaults first
+        if let data = UserDefaults.standard.data(forKey: allocationsUserDefaultsKey),
+           let decoded = try? JSONDecoder().decode([String: StoredAllocation].self, from: data) {
+            storedAllocations = decoded
+            return
+        }
+        
         if let fileURL = allocationsFileURL,
            let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([String: StoredAllocationEntry].self, from: data) {
-            allocations = decoded.compactMapValues(\.value)
+           let decoded = try? JSONDecoder().decode([String: StoredAllocation].self, from: data) {
+            storedAllocations = decoded
         }
-        if let data = UserDefaults.standard.data(forKey: allocationsUserDefaultsKey),
-           let decoded = try? JSONDecoder().decode([String: StoredAllocationEntry].self, from: data) {
-            allocations.merge(decoded.compactMapValues(\.value)) { _, current in current }
-        }
-        storedAllocations = allocations
     }
     
     /// Persists allocations to UserDefaults and file (as backup)

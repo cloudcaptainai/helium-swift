@@ -694,26 +694,6 @@ final class PaywallSkipTests: HeliumTestCase {
         })
     }
 
-    func testMalformedStoredEntryPreservesOtherEnrollment() throws {
-        let config = try experimentConfig()
-        injectConfig(config)
-        let info = try XCTUnwrap(config.extractExperimentInfo(trigger: "checkout"))
-        let valid = StoredAllocation(from: info, trigger: "checkout")
-        var entry = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(valid)) as? [String: Any])
-        entry["enrolledAt"] = 12345.0
-        let persistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
-        let data = try JSONSerialization.data(withJSONObject: [
-            "\(persistentId)_exp-flow": entry,
-            "\(persistentId)_broken": ["allocationIndex": "not-an-index"]
-        ])
-        UserDefaults.standard.set(data, forKey: "heliumExperimentAllocations")
-        ExperimentAllocationTracker.shared.loadStoredAllocations()
-        XCTAssertEqual(config.extractExperimentInfo(trigger: "checkout")?.enrolledAt, Date(timeIntervalSinceReferenceDate: 12345))
-        ExperimentAllocationTracker.shared.recordDecision(trigger: "checkout", paywallInfo: config.triggerToPaywalls["checkout"], presentationContext: presentPaywallContext())
-        drainMainActor()
-        XCTAssertFalse(mockDelegate.receivedEvents.contains { $0 is UserAllocatedEvent })
-    }
-
     func testMalformedExperimentDoesNotBlockOtherTrigger() throws {
         var config = try experimentConfig()
         var broken = try XCTUnwrap(config.triggerToPaywalls["checkout"])
@@ -726,29 +706,6 @@ final class PaywallSkipTests: HeliumTestCase {
         Helium.shared.presentPaywall(trigger: "checkout", onPaywallNotShown: { _ in })
         waitForEventDispatch { self.mockDelegate.receivedEvents.filter { $0 is PaywallSkippedEvent }.count == 2 }
         XCTAssertEqual(mockDelegate.receivedEvents.compactMap { ($0 as? UserAllocatedEvent)?.experimentInfo.experimentId }, ["exp-flow"])
-    }
-
-    func testMalformedStoredEntryRecoversEnrollmentFromBackup() throws {
-        let config = try experimentConfig()
-        injectConfig(config)
-        let tracker = ExperimentAllocationTracker.shared
-        tracker.recordDecision(trigger: "checkout", paywallInfo: config.triggerToPaywalls["checkout"], presentationContext: presentPaywallContext())
-        waitForEventDispatch { self.mockDelegate.receivedEvents.contains { $0 is UserAllocatedEvent } }
-        let enrolledAt = try XCTUnwrap(config.extractExperimentInfo(trigger: "checkout")?.enrolledAt)
-        let original = try XCTUnwrap(UserDefaults.standard.data(forKey: "heliumExperimentAllocations"))
-        let fileURL = try XCTUnwrap(heliumAppSupportDirectory).appendingPathComponent("helium_experiment_allocations.json")
-        waitForEventDispatch { (try? Data(contentsOf: fileURL)) == original }
-        XCTAssertEqual(try Data(contentsOf: fileURL), original)
-        let persistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
-        let malformed = try JSONSerialization.data(withJSONObject: [
-            "\(persistentId)_exp-flow": ["allocationIndex": "invalid"]
-        ])
-        UserDefaults.standard.set(malformed, forKey: "heliumExperimentAllocations")
-        tracker.loadStoredAllocations()
-        XCTAssertEqual(config.extractExperimentInfo(trigger: "checkout")?.enrolledAt, enrolledAt)
-        tracker.recordDecision(trigger: "checkout", paywallInfo: config.triggerToPaywalls["checkout"], presentationContext: presentPaywallContext())
-        drainMainActor()
-        XCTAssertEqual(mockDelegate.receivedEvents.filter { $0 is UserAllocatedEvent }.count, 1)
     }
 
     func testAllocationTriggerListUsesRemoteConfigWithFallbackLoaded() throws {
