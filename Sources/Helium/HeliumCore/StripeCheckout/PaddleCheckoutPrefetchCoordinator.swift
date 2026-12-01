@@ -69,18 +69,18 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     // MARK: - Paywall lifecycle hooks
 
-    func handlePaywallOpen(paywallSession: PaywallSession) {
-        guard let info = paywallSession.paywallInfoWithBackups else { return }
-        if let webProducts = info.webProductsOfferedPaddle, !webProducts.isEmpty {
-            prefetch(paywallSession: paywallSession, compositeKeys: webProducts)
-        }
-        if let webProducts = info.webProductsOfferedPaddle, !webProducts.isEmpty,
-           let secondTry = info.webSecondTryConfig, secondTry.productsOfferedStripe.isEmpty, !secondTry.productsOfferedPaddle.isEmpty {
-            prefetch(paywallSession: paywallSession, compositeKeys: secondTry.productsOfferedPaddle, surface: .secondTry)
+    func startPrefetchIfReady(paywallSession: PaywallSession) {
+        guard ActivePaywallSessions.isOpen(sessionId: paywallSession.sessionId),
+              let traits = ActivePaywallSessions.traits(sessionId: paywallSession.sessionId),
+              let info = paywallSession.paywallInfoWithBackups,
+              let webProducts = info.webProductsOfferedPaddle, !webProducts.isEmpty else { return }
+        prefetch(paywallSession: paywallSession, compositeKeys: webProducts, paywallTraits: traits)
+        if let secondTry = info.webSecondTryConfig, secondTry.productsOfferedStripe.isEmpty, !secondTry.productsOfferedPaddle.isEmpty {
+            prefetch(paywallSession: paywallSession, compositeKeys: secondTry.productsOfferedPaddle, surface: .secondTry, paywallTraits: traits)
         }
     }
 
-    func prefetch(paywallSession: PaywallSession, compositeKeys: [String], surface: PaddlePrefetchSurface = .primary) {
+    func prefetch(paywallSession: PaywallSession, compositeKeys: [String], surface: PaddlePrefetchSurface = .primary, paywallTraits: HeliumUserTraits? = nil) {
         guard let clientToken = HeliumFetchedConfigManager.shared.paddleClientToken,
               !clientToken.isEmpty else {
             return
@@ -102,12 +102,9 @@ final class PaddleCheckoutPrefetchCoordinator {
             discountIdByPriceId: discountIdByPriceId,
             paddleClientToken: clientToken,
             iosBundleId: Bundle.main.bundleIdentifier,
-            surface: surface
+            surface: surface,
+            paywallTraits: paywallTraits
         )
-    }
-
-    func handlePaywallClose(paywallSession: PaywallSession) {
-        cancelForSession(sessionId: paywallSession.sessionId)
     }
 
     // MARK: - Primitives
@@ -119,7 +116,8 @@ final class PaddleCheckoutPrefetchCoordinator {
         discountIdByPriceId: [String: String] = [:],
         paddleClientToken: String,
         iosBundleId: String?,
-        surface: PaddlePrefetchSurface = .primary
+        surface: PaddlePrefetchSurface = .primary,
+        paywallTraits: HeliumUserTraits? = nil
     ) {
         let sessionId = paywallSession.sessionId
         let scope = paywallSession.observabilityScope
@@ -130,6 +128,8 @@ final class PaddleCheckoutPrefetchCoordinator {
         let isPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(paywallSession.trigger)
         let isSimulatedPreviewRun = isPreviewRun &&
             HeliumPreviewConfigurationStore.shared.configuration.purchaseMode == .simulated
+        let traits = paywallTraits ?? ActivePaywallSessions.traits(sessionId: sessionId)
+        let traitsData = traits.flatMap { try? JSONEncoder().encode($0) }
         var startedPriceIds: [String] = []
         for priceId in priceIds {
             let key = CacheKey(sessionId: sessionId, priceId: priceId, surface: surface)
@@ -147,6 +147,7 @@ final class PaddleCheckoutPrefetchCoordinator {
                     discountId: discountId,
                     paywallUUID: paywallUUID,
                     triggerName: triggerName,
+                    customPaywallTraitsJSON: traitsData,
                     paddleClientToken: paddleClientToken,
                     iosBundleId: iosBundleId,
                     isPreviewRun: isPreviewRun,
@@ -537,6 +538,7 @@ final class PaddleCheckoutPrefetchCoordinator {
         discountId: String?,
         paywallUUID: String?,
         triggerName: String,
+        customPaywallTraitsJSON: Data?,
         paddleClientToken: String,
         iosBundleId: String?,
         isPreviewRun: Bool,
@@ -554,7 +556,8 @@ final class PaddleCheckoutPrefetchCoordinator {
                 priceId: priceId,
                 discountId: discountId,
                 paywallUUID: paywallUUID,
-                triggerName: triggerName
+                triggerName: triggerName,
+                customPaywallTraitsJSON: customPaywallTraitsJSON
             )
             if let customerId = banditResponse.paddleCustomerId, !customerId.isEmpty {
                 PaymentProviderConfig.paddle.setCustomerId(customerId)

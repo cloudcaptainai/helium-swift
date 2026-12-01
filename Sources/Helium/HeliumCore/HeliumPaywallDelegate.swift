@@ -507,18 +507,22 @@ class HeliumPaywallDelegateWrapper {
             HeliumPaywallPresenter.shared.markSessionAsEntitled(sessionId: sessionId, event: entitledEvent)
         }
 
-        if event is PaywallCloseEvent, let paywallSession {
+        if (event is PaywallCloseEvent || event is PaywallOpenFailedEvent), let paywallSession {
             Task { @MainActor in
-                PaddleCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
-                StripeCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
-                WebCheckoutPresenter.closeCheckout(forClosedPaywallSessionId: paywallSession.sessionId)
-                PaddleCheckoutPrefetchCoordinator.shared.handlePaywallClose(paywallSession: paywallSession)
+                if event is PaywallCloseEvent {
+                    PaddleCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
+                    StripeCheckoutManager.shared.stopObserving(paywallSession: paywallSession)
+                    WebCheckoutPresenter.closeCheckout(forClosedPaywallSessionId: paywallSession.sessionId)
+                }
+                ActivePaywallSessions.remove(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: paywallSession.sessionId)
             }
         }
 
         if event is PaywallOpenEvent, let paywallSession {
             Task { @MainActor in
-                PaddleCheckoutPrefetchCoordinator.shared.handlePaywallOpen(paywallSession: paywallSession)
+                ActivePaywallSessions.markOpen(sessionId: paywallSession.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
             }
         }
     }

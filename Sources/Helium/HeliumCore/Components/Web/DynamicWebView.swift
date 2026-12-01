@@ -40,6 +40,7 @@ struct DynamicWebView: View {
     @State private var pendingTerminationRecovery: ProcessTerminationRecovery? = nil
     @State private var loadToken = UUID().uuidString
     @State private var webView: WKWebView? = nil
+    @State private var injectedTraits: HeliumUserTraits?
     @State private var showControlPanel = false
     @State private var viewLoadStartTime: Date?
     @State private var processingVisible = false
@@ -246,8 +247,14 @@ struct DynamicWebView: View {
       }
     }
 
+    @MainActor
     private func loadWebView(useBackup: Bool = false) {
+        let session = actionsDelegate.delegate.paywallSession
         if webView != nil {
+            if let injectedTraits, ActivePaywallSessions.traits(sessionId: session.sessionId) == nil {
+                ActivePaywallSessions.publishTraits(injectedTraits, sessionId: session.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: session)
+            }
             return
         }
         loadToken = UUID().uuidString
@@ -267,18 +274,12 @@ struct DynamicWebView: View {
             
             _ = Date()
             var mergedContext = contextJSON
-            // Prefer the live environment traits so a paywall constructed off-screen still injects the latest
-            // traits at display time; the frozen session value is the safety net (and covers the presented path,
-            // which does not set the environment).
-            let presentationTraits = dynamicPaywallTraits ?? paywallSession?.presentationContext.customPaywallTraits
-            let combinedTraits = HeliumUserTraits.forPaywall(
-                triggerName: triggerName,
-                presentationTraits: presentationTraits
+            // Reload attempts reuse the first published traits snapshot.
+            let traits = ActivePaywallSessions.traits(sessionId: session.sessionId) ?? HeliumUserTraits.forPaywall(
+                triggerName: session.trigger,
+                presentationTraits: dynamicPaywallTraits ?? session.presentationContext.customPaywallTraits
             )
-            // Freeze the fully assembled display-time traits for the session so an external web
-            // checkout launched from this paywall sends the exact same customPaywallTraits.
-            actionsDelegate.setResolvedPaywallTraits(combinedTraits)
-            mergedContext["customPaywallTraits"] = JSON(try combinedTraits.jsonObject())
+            mergedContext["customPaywallTraits"] = JSON(try traits.jsonObject())
             mergedContext["screenInfo"]["safeAreaInsets"] = JSON(
                 PaywallSafeAreaInsets.jsonObject(PaywallSafeAreaInsets.current(for: webView))
             )
@@ -332,7 +333,7 @@ struct DynamicWebView: View {
             }
 
             let preparingToken = loadToken
-            Task {
+            Task { @MainActor in
                 // WebView creation timing
                 _ = Date()
                 let preparedWebView = await WebViewManager.shared.prepareForShowing(
@@ -358,6 +359,9 @@ struct DynamicWebView: View {
                 _ = Date()
                 preparedWebView.configuration.userContentController.removeAllUserScripts()
                 preparedWebView.configuration.userContentController.addUserScript(combinedScript)
+                injectedTraits = traits
+                ActivePaywallSessions.publishTraits(traits, sessionId: session.sessionId)
+                PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: session)
                 if let errorHookScript {
                     preparedWebView.configuration.userContentController.addUserScript(errorHookScript)
                 }
