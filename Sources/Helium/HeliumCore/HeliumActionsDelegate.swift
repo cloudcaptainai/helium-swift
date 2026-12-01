@@ -194,20 +194,12 @@ class HeliumActionsDelegate: ObservableObject {
                 lastShownSecondTryTrigger = foundTrigger
                 let secondTryInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(foundTrigger)
                 ExperimentAllocationTracker.shared.recordDecision(trigger: foundTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
-                if secondTryInfo?.shouldShow == false {
-                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: foundTrigger)
-                    return
-                }
                 HeliumPaywallPresenter.shared.presentUpsell(trigger: foundTrigger, presentationContext: presentationContext)
             } // Otherwise try second_try trigger
             else if Helium.shared.fetchedPaywallInfo(trigger: secondTryTrigger) != nil {
                 lastShownSecondTryTrigger = secondTryTrigger
                 let secondTryInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(secondTryTrigger)
                 ExperimentAllocationTracker.shared.recordDecision(trigger: secondTryTrigger, paywallInfo: secondTryInfo, presentationContext: presentationContext)
-                if secondTryInfo?.shouldShow == false {
-                    HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: secondTryTrigger)
-                    return
-                }
                 HeliumPaywallPresenter.shared.presentUpsell(trigger: secondTryTrigger, presentationContext: presentationContext)
             } else {
                 let event = PaywallOpenFailedEvent(

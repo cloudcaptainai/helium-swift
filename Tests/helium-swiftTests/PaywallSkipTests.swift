@@ -503,7 +503,7 @@ final class PaywallSkipTests: HeliumTestCase {
     func testSecondTryEnrollmentFollowsPresentationEntryPoint() throws {
         Helium.shared.markInitializedForTesting()
         for modal in [false, true] {
-            for shouldShow in [false, true] {
+            for (shouldShow, uuid) in [(false, nil), (false, "synthetic-arm"), (true, nil), (true, "synthetic-arm")] as [(Bool, String?)] {
                 ExperimentAllocationTracker.shared.reset()
                 var config = try experimentConfig(shouldShow: shouldShow, hasNoPaywallArm: true)
                 config.triggerToPaywalls["checkout_second_try"] = config.triggerToPaywalls["checkout"]
@@ -535,7 +535,7 @@ final class PaywallSkipTests: HeliumTestCase {
                     session = makeTestSession(trigger: "checkout", paywallInfo: parent)
                 }
                 let start = mockDelegate.receivedEvents.count
-                HeliumActionsDelegate(paywallInfo: parent, paywallSession: session, trigger: "checkout").showSecondaryPaywall(uuid: nil)
+                HeliumActionsDelegate(paywallInfo: parent, paywallSession: session, trigger: "checkout").showSecondaryPaywall(uuid: uuid)
                 waitForEventDispatch {
                     self.mockDelegate.receivedEvents.dropFirst(start).contains { $0 is PaywallSkippedEvent || $0 is PaywallOpenFailedEvent }
                 }
