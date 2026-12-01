@@ -160,11 +160,17 @@ class HeliumPaywallPresenter {
             if allocationSnapshot?.isSkipExperiment == true {
                 upsellViewResult = upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
             } else {
-                if skipPaywallIfNeeded(trigger: trigger, presentationContext: presentationContext) {
+                let fetchedConfig = HeliumFetchedConfigManager.shared.getConfig()
+                let paywallInfo = fetchedConfig?.triggerToPaywalls[trigger]
+                let allocationSnapshot = fetchedConfig.flatMap {
+                    ExperimentAllocationSnapshot(trigger: trigger, config: $0, paywallInfo: paywallInfo)
+                }
+                if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext) {
                     releasePresentationClaim(claim)
                     return
                 }
-                upsellViewResult = upsellViewResultFor(trigger: trigger, presentationContext: presentationContext)
+                ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, snapshot: allocationSnapshot, presentationContext: presentationContext)
+                upsellViewResult = upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
             }
             guard let viewAndSession = upsellViewResult.viewAndSession else {
                 releasePresentationClaim(claim)
