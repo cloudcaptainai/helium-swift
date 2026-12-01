@@ -226,7 +226,7 @@ class ExperimentAllocationTracker {
             return false
         }
 
-        guard snapshot.isSkipExperiment == atDecision else { return true }
+        guard snapshot.isSkipExperiment == atDecision else { return false }
         
         // Get user's persistent ID
         let persistentId = HeliumIdentityManager.shared.getHeliumPersistentId()

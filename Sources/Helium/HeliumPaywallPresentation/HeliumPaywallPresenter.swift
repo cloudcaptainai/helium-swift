@@ -156,7 +156,16 @@ class HeliumPaywallPresenter {
                 return
             }
             
-            let upsellViewResult = upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
+            let upsellViewResult: PaywallViewResult
+            if allocationSnapshot?.isSkipExperiment == true {
+                upsellViewResult = upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
+            } else {
+                if skipPaywallIfNeeded(trigger: trigger, presentationContext: presentationContext) {
+                    releasePresentationClaim(claim)
+                    return
+                }
+                upsellViewResult = upsellViewResultFor(trigger: trigger, presentationContext: presentationContext)
+            }
             guard let viewAndSession = upsellViewResult.viewAndSession else {
                 releasePresentationClaim(claim)
                 HeliumPaywallDelegateWrapper.shared.fireEvent(
