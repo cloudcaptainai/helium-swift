@@ -126,7 +126,9 @@ class HeliumPaywallPresenter {
         if paywallInfo?.shouldShow == false {
             ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
             handlePaywallSkip(trigger: trigger)
-            presentationContext.onPaywallNotShown?(.targetingHoldout)
+            if !presentationContext.isSecondTry {
+                presentationContext.onPaywallNotShown?(.targetingHoldout)
+            }
             return true
         }
         return false

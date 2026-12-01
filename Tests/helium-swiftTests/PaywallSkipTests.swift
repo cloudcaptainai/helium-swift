@@ -515,6 +515,66 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
+    func testSecondTryHoldoutKeepsParentVisibleWithoutCallingParentNotShown() throws {
+        Helium.shared.markInitializedForTesting()
+        for uuid: String? in [nil, "synthetic-arm"] {
+            ExperimentAllocationTracker.shared.reset()
+            var config = try experimentConfig(hasNoPaywallArm: true)
+            config.triggerToPaywalls["checkout_second_try"] = config.triggerToPaywalls["checkout"]
+            var parent = makeTestPaywallInfo(trigger: "checkout")
+            parent.productsOfferedIOS = ["com.test.product"]
+            parent.resolvedConfig = AnyCodable([
+                "baseStack": ["componentProps": ["bundleURL": "https://example.com/bundle_second_try_holdout.html"]]
+            ] as [String: Any])
+            config.triggerToPaywalls["checkout"] = parent
+            HeliumAssetManager.shared.writeBundles(bundles: ["second_try_holdout": "<html><body>Paywall</body></html>"])
+            injectConfig(config)
+
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+            let root = UIViewController()
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            defer {
+                _ = HeliumPaywallPresenter.shared.hideUpsell(animated: false)
+                drainMainActor()
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            var notShownCount = 0
+            var entitledCount = 0
+            let parentStart = mockDelegate.receivedEvents.count
+            Helium.shared.presentPaywall(
+                trigger: "checkout",
+                config: PaywallPresentationConfig(presentFromViewController: root),
+                onEntitled: { _ in entitledCount += 1 },
+                onPaywallNotShown: { _ in notShownCount += 1 }
+            )
+            waitForEventDispatch { self.mockDelegate.receivedEvents.dropFirst(parentStart).contains { $0 is PaywallOpenEvent } }
+            let controller = try XCTUnwrap(root.presentedViewController as? HeliumViewController)
+            let start = mockDelegate.receivedEvents.count
+            HeliumActionsDelegate(paywallInfo: parent, paywallSession: controller.paywallSession, trigger: "checkout")
+                .showSecondaryPaywall(uuid: uuid)
+            waitForEventDispatch { self.mockDelegate.receivedEvents.dropFirst(start).contains { $0 is PaywallSkippedEvent } }
+            drainMainActor()
+
+            XCTAssertEqual(notShownCount, 0, "A second-try holdout must not invoke the visible parent's not-shown callback")
+            XCTAssertEqual(entitledCount, 0)
+            XCTAssertTrue(root.presentedViewController === controller)
+            XCTAssertFalse(controller.isLoading)
+            let events = Array(mockDelegate.receivedEvents.dropFirst(start))
+            let allocations = events.compactMap { $0 as? UserAllocatedEvent }
+            XCTAssertEqual(allocations.count, 1)
+            XCTAssertEqual(allocations.first?.trigger, "checkout_second_try")
+            XCTAssertEqual(allocations.first?.experimentInfo.experimentId, "exp-flow")
+            let skips = events.compactMap { $0 as? PaywallSkippedEvent }
+            XCTAssertEqual(skips.count, 1)
+            XCTAssertEqual(skips.first?.triggerName, "checkout_second_try")
+            XCTAssertEqual(skips.first?.skipReason, .targetingHoldout)
+            XCTAssertFalse(events.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent || $0 is PaywallCloseEvent })
+        }
+    }
+
+    @MainActor
     func testSecondTryEnrollmentFollowsPresentationEntryPoint() throws {
         Helium.shared.markInitializedForTesting()
         for modal in [false, true] {
