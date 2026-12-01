@@ -35,6 +35,66 @@ final class PromoPurchaseRoutingTests: HeliumTestCase {
         makeTestSession(trigger: "test_trigger")
     }
 
+    @MainActor
+    func testPurchaseWithoutAnInjectedSnapshotDoesNotFreezeTraits() async throws {
+        let session = makeSession()
+        let info = try XCTUnwrap(session.paywallInfoWithBackups)
+        let actions = HeliumActionsDelegate(paywallInfo: info, paywallSession: session, trigger: session.trigger)
+
+        let status = await actions.makePurchase()
+
+        guard case .purchased = status else { return XCTFail("Expected the purchase to complete without injected traits") }
+        XCTAssertNil(ActivePaywallSessions.traits(sessionId: session.sessionId))
+    }
+
+    @MainActor
+    func testClosingOrFailingToRenderClearsTheActiveStateWithoutPaddleProducts() async throws {
+        for renderFailed in [false, true] {
+            let session = makeSession()
+            defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
+            HeliumPaywallDelegateWrapper.shared.fireEvent(
+                PaywallOpenEvent(triggerName: session.trigger, paywallName: "test_paywall", viewType: .presented, secondTry: false),
+                paywallSession: session,
+                sendToAnalytics: false
+            )
+            try await waitForSessionState { ActivePaywallSessions.isOpen(sessionId: session.sessionId) }
+            XCTAssertTrue(ActivePaywallSessions.isOpen(sessionId: session.sessionId))
+            ActivePaywallSessions.publishTraits(HeliumUserTraits(["cohort": "first"]), sessionId: session.sessionId)
+
+            let terminalEvent: HeliumEvent
+            if renderFailed {
+                terminalEvent = PaywallOpenFailedEvent(
+                    triggerName: session.trigger,
+                    paywallName: "test_paywall",
+                    error: "WebView failed to load",
+                    paywallUnavailableReason: .webviewRenderFail,
+                    secondTry: false
+                )
+            } else {
+                terminalEvent = PaywallCloseEvent(triggerName: session.trigger, paywallName: "test_paywall", secondTry: false)
+            }
+            HeliumPaywallDelegateWrapper.shared.fireEvent(
+                terminalEvent,
+                paywallSession: session,
+                sendToAnalytics: false
+            )
+            try await waitForSessionState {
+                !ActivePaywallSessions.isOpen(sessionId: session.sessionId)
+                    && ActivePaywallSessions.traits(sessionId: session.sessionId) == nil
+            }
+            XCTAssertFalse(ActivePaywallSessions.isOpen(sessionId: session.sessionId))
+            XCTAssertNil(ActivePaywallSessions.traits(sessionId: session.sessionId))
+        }
+    }
+
+    @MainActor
+    private func waitForSessionState(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(1)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     func testCompositeKeyRoutesToPromoOverload() async {
         _ = await HeliumPaywallDelegateWrapper.shared.handlePurchase(
             productKey: "test_yearly:test_yearly_offer_identifier",

@@ -73,12 +73,16 @@ public class HeliumPaymentAPIClient {
             "userId": HeliumIdentityManager.shared.getResolvedUserId(),
             "environment": AppReceiptsHelper.shared.getEnvironment()
         ]
-        body["applicationInfo"] = [
+        var applicationInfo: [String: Any] = [
             "platform": HeliumSdkConfig.shared.heliumPlatform,
             "heliumSdk": HeliumSdkConfig.shared.heliumSdk,
             "heliumSdkVersion": HeliumSdkConfig.shared.heliumSdkVersion,
             "heliumWrapperSdkVersion": HeliumSdkConfig.shared.heliumWrapperSdkVersion,
         ]
+        if let webCheckoutAccountOverride = Helium.testing.webCheckoutAccountOverrideRequestValue {
+            applicationInfo["webCheckoutAccountOverride"] = webCheckoutAccountOverride
+        }
+        body["applicationInfo"] = applicationInfo
         if let rcUserId = Helium.identify.revenueCatAppUserId {
             body["rcUserId"] = rcUserId
         }
@@ -109,7 +113,8 @@ public class HeliumPaymentAPIClient {
         priceId: String,
         discountId: String? = nil,
         paywallUUID: String? = nil,
-        triggerName: String? = nil
+        triggerName: String? = nil,
+        customPaywallTraitsJSON: Data? = nil
     ) async throws -> PaddleCreateTransactionForPaywallResponse {
         var body = try baseRequestBody(provider: .paddle)
         var paywallInfo: [String: String] = [:]
@@ -123,6 +128,11 @@ public class HeliumPaymentAPIClient {
             body["paywallInfo"] = paywallInfo
         }
         body["priceId"] = priceId
+        if let customPaywallTraitsJSON,
+           let traits = (try? JSONSerialization.jsonObject(with: customPaywallTraitsJSON)) as? [String: Any],
+           !traits.isEmpty {
+            body["customPaywallTraits"] = traits
+        }
         if let orgId = HeliumFetchedConfigManager.shared.getOrganizationID(), !orgId.isEmpty {
             body["orgId"] = orgId
         }

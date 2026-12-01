@@ -54,7 +54,7 @@ struct PaywallSession {
     func markClosed() {
         presentationID.wrappedValue = nil
     }
-    
+
     var isFallback: Bool {
         return fallbackType != .notFallback
     }
@@ -105,5 +105,33 @@ struct PaywallSession {
         self.fallbackType = fallbackType
         self.paywallInfo = paywallInfo
         self.presentationContext = presentationContext
+    }
+}
+
+@MainActor
+enum ActivePaywallSessions {
+    private static var openSessionIds: Set<String> = []
+    private static var traitsBySessionId: [String: HeliumUserTraits] = [:]
+
+    static func markOpen(sessionId: String) {
+        openSessionIds.insert(sessionId)
+    }
+
+    static func isOpen(sessionId: String) -> Bool {
+        openSessionIds.contains(sessionId)
+    }
+
+    static func publishTraits(_ traits: HeliumUserTraits, sessionId: String) {
+        guard traitsBySessionId[sessionId] == nil else { return }
+        traitsBySessionId[sessionId] = traits
+    }
+
+    static func traits(sessionId: String) -> HeliumUserTraits? {
+        traitsBySessionId[sessionId]
+    }
+
+    static func remove(sessionId: String) {
+        openSessionIds.remove(sessionId)
+        traitsBySessionId.removeValue(forKey: sessionId)
     }
 }

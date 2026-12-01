@@ -377,14 +377,11 @@ final class CtxCompressionTests: XCTestCase {
     }
 
     func testForPaywallIncludesPaddleTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
-        let config = HeliumFetchedConfigManager.shared
         let source = HeliumEntitlementsManager.shared.paddleEntitlementsSource
         let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
-        HeliumFetchedConfigManager.reset()
         source.clearEntitlements()
         HeliumIdentityManager.shared.setCustomUserTraits(.empty)
         defer {
-            HeliumFetchedConfigManager.reset()
             source.clearEntitlements()
             HeliumIdentityManager.shared.setCustomUserTraits(originalUserTraits)
         }
@@ -396,7 +393,14 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(unconfigured["hlm_hasActivePaddleSubscription"])
         XCTAssertNil(unconfigured["hlm_activePaddleProductIds"])
 
-        config.setPreviewServerProducts(stripeProducts: nil, paddleProducts: nil, paddleClientToken: "pdl_test")
+        source.configure()
+        let unknown = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unknown["hlm_hasActivePaddleSubscription"])
+        XCTAssertNil(unknown["hlm_activePaddleProductIds"])
+
         source.didCompletePurchase(productId: "lifetime", priceId: "pri_lifetime", subscriptionExpiresAt: nil)
 
         let configured = try HeliumUserTraits.forPaywall(
@@ -407,13 +411,99 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(configured["hlm_activePaddleProductIds"] as? [String], ["lifetime:pri_lifetime"])
 
         HeliumIdentityManager.shared.setCustomUserTraits(
-            HeliumUserTraits(["hlm_hasActivePaddleSubscription": false])
+            HeliumUserTraits(["hlm_hasActivePaddleSubscription": true])
         )
         let overridden = try HeliumUserTraits.forPaywall(
             triggerName: "onboarding",
             presentationTraits: nil
         ).jsonObject()
-        XCTAssertEqual(overridden["hlm_hasActivePaddleSubscription"] as? Bool, false)
+        XCTAssertEqual(overridden["hlm_hasActivePaddleSubscription"] as? Bool, true)
+    }
+
+    func testForPaywallIncludesStripeTraitsOnlyWhenConfiguredAndCustomerTraitsWin() throws {
+        let source = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        let originalUserTraits = HeliumIdentityManager.shared.getUserTraits()
+        source.clearEntitlements()
+        HeliumIdentityManager.shared.setCustomUserTraits(.empty)
+        defer {
+            source.clearEntitlements()
+            HeliumIdentityManager.shared.setCustomUserTraits(originalUserTraits)
+        }
+
+        let unconfigured = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unconfigured["hlm_hasActiveStripeSubscription"])
+        XCTAssertNil(unconfigured["hlm_activeStripeProductIds"])
+
+        source.configure()
+        let unknown = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertNil(unknown["hlm_hasActiveStripeSubscription"])
+        XCTAssertNil(unknown["hlm_activeStripeProductIds"])
+
+        source.didCompletePurchase(
+            productId: "monthly",
+            priceId: "price_monthly",
+            subscriptionExpiresAt: Date().addingTimeInterval(60 * 60 * 24)
+        )
+        source.didCompletePurchase(productId: "lifetime", priceId: "price_lifetime", subscriptionExpiresAt: nil)
+
+        let configured = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertEqual(configured["hlm_hasActiveStripeSubscription"] as? Bool, true)
+        XCTAssertEqual(
+            configured["hlm_activeStripeProductIds"] as? [String],
+            ["lifetime:price_lifetime", "monthly:price_monthly"]
+        )
+
+        HeliumIdentityManager.shared.setCustomUserTraits(
+            HeliumUserTraits(["hlm_hasActiveStripeSubscription": false])
+        )
+        let overridden = try HeliumUserTraits.forPaywall(
+            triggerName: "onboarding",
+            presentationTraits: nil
+        ).jsonObject()
+        XCTAssertEqual(overridden["hlm_hasActiveStripeSubscription"] as? Bool, false)
+    }
+
+    func testSavedEntitlementsFileCountsAsKnownUnlessAllSavedEntriesExpired() throws {
+        let fileURL = try XCTUnwrap(heliumAppSupportDirectory)
+            .appendingPathComponent(PaymentProviderConfig.stripe.entitlementsPersistenceFileName)
+        try? FileManager.default.removeItem(at: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let neverSaved = HeliumPaymentEntitlementsSource(provider: .stripe)
+        neverSaved.configure()
+        XCTAssertFalse(neverSaved.hasKnownEntitlements)
+
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(PersistedPaymentEntitlements(products: [])).write(to: fileURL)
+
+        let savedEmpty = HeliumPaymentEntitlementsSource(provider: .stripe)
+        savedEmpty.configure()
+        XCTAssertTrue(savedEmpty.hasKnownEntitlements)
+        XCTAssertTrue(savedEmpty.cachedHeliumProductIds().isEmpty)
+
+        let expired = ProductEntitlement(
+            productId: "monthly",
+            priceId: "price_monthly",
+            subscriptionStartedAt: nil,
+            subscriptionExpiresAt: Date().addingTimeInterval(-60)
+        )
+        try JSONEncoder().encode(PersistedPaymentEntitlements(products: [expired])).write(to: fileURL)
+
+        let savedAllExpired = HeliumPaymentEntitlementsSource(provider: .stripe)
+        savedAllExpired.configure()
+        XCTAssertFalse(savedAllExpired.hasKnownEntitlements)
     }
 
     func testForPaywallIncludesStoreKitTraitsAndCustomerTraitsWin() throws {
