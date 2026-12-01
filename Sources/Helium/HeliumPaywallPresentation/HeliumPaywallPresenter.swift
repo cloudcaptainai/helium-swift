@@ -143,20 +143,11 @@ class HeliumPaywallPresenter {
     
     func presentUpsell(trigger: String, presentationContext: PaywallPresentationContext, claim: PresentationClaim? = nil) {
         Task { @MainActor in
-            let presentingPaywall = paywallsDisplayed.last
-            let requestIsValid = { @MainActor in
-                !self.presentationWasOvertaken(claim) &&
-                (presentingPaywall.map { parent in self.paywallsDisplayed.contains { $0 === parent } } ?? true)
-            }
             if skipPaywallIfNeeded(trigger: trigger, presentationContext: presentationContext) {
                 releasePresentationClaim(claim)
                 return
             }
             let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext)
-            guard requestIsValid() else {
-                releasePresentationClaim(claim)
-                return
-            }
             if alreadyEntitled {
                 handleAlreadyEntitledSkip(trigger: trigger, context: presentationContext)
                 releasePresentationClaim(claim)
@@ -278,10 +269,6 @@ class HeliumPaywallPresenter {
             return
         }
         loadingPaywall.hasCommittedLoadingDecision = true
-        let requestIsValid = { @MainActor in
-            loadingPaywall.isLoading &&
-            self.paywallsDisplayed.contains { $0 === loadingPaywall }
-        }
         
         // Get context from the loading paywall's stored context
         let context = loadingPaywall.presentationContext
@@ -293,7 +280,6 @@ class HeliumPaywallPresenter {
         ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: context)
 
         let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context)
-        guard requestIsValid() else { return }
         if alreadyEntitled {
             handleAlreadyEntitledSkip(trigger: trigger, context: context)
             hideUpsell()
@@ -611,7 +597,6 @@ class HeliumPaywallPresenter {
     }
     
     func hideAllUpsells(onComplete: (() -> Void)? = nil) {
-        activePresentationClaim = nil
         if paywallsDisplayed.isEmpty {
             onComplete?()
             return
