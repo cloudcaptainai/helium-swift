@@ -105,7 +105,7 @@ final class PaywallSkipTests: HeliumTestCase {
 
         let events = mockDelegate.receivedEvents
         XCTAssertEqual(events.filter { $0 is UserAllocatedEvent }.count, 0)
-        XCTAssertEqual(events.filter { $0 is PaywallSkippedEvent }.count, 1)
+        XCTAssertEqual(events.filter { $0 is PaywallSkippedEvent }.count, 0)
         XCTAssertFalse(events.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent || $0 is PaywallCloseEvent })
         XCTAssertFalse(Helium.shared.hidePaywall())
     }

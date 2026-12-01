@@ -432,16 +432,9 @@ public class Helium {
             onEntitled: nil,
             onPaywallNotShown: nil
         )
-        let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
-        let view: AnyView?
-        if paywallInfo?.shouldShow == false {
-            HeliumPaywallPresenter.shared.handlePaywallSkip(trigger: trigger)
-            view = nil
-        } else {
-            view = HeliumPaywallPresenter.shared.upsellViewResultFor(
-                trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext
-            ).viewAndSession?.view
-        }
+        let view = HeliumPaywallPresenter.shared.upsellViewResultFor(
+            trigger: trigger, presentationContext: presentationContext
+        ).viewAndSession?.view
         trackSdkApiCall(.upsellViewForTrigger, upsellViewObservabilityProperties(
             trigger: trigger,
             customPaywallTraits: customPaywallTraits,

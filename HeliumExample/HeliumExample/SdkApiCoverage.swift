@@ -36,8 +36,7 @@ enum SdkApiCoverage {
             _ = Helium.shared.handleURL(URL(string: "heliumexamplestripe://openapp?transactionId=coverage")!)
             _ = Helium.shared.canShowPaywallFor(trigger: trigger)
             _ = Helium.shared.getPaywallInfo(trigger: trigger)
-            // Requesting a view commits experiment allocation, even if the view is discarded.
-            _ = Helium.shared.upsellViewForTrigger
+            _ = Helium.shared.upsellViewForTrigger(trigger: trigger)
             _ = try? await Helium.shared.createStripePortalSession(returnUrl: "https://example.com")
             _ = try? await Helium.shared.createPaddlePortalSession()
             _ = await Helium.shared.getStripeCustomerId()
