@@ -954,6 +954,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         defer {
             HeliumObservabilityManager.shared.unitTestTrackObserver = nil
             releaseSecond.signal()
+            ActivePaywallSessions.remove(sessionId: session.sessionId)
             cleanupSharedCheckoutFlow(session: session)
         }
         let coordinator = PaddleCheckoutPrefetchCoordinator.shared
@@ -976,7 +977,12 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                 releaseSecond.signal()
             }
         }
-        coordinator.handlePaywallOpen(paywallSession: session)
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+        ActivePaywallSessions.publishTraits(HeliumUserTraits.forPaywall(
+            triggerName: session.trigger,
+            presentationTraits: nil
+        ), sessionId: session.sessionId)
+        coordinator.startPrefetchIfReady(paywallSession: session)
         await fulfillment(of: [secondRequested], timeout: 2)
 
         let manager = RecordingPaddleCheckoutManager(provider: .paddle, entitlementsSource: EmptyPaddleEntitlementsSource())
