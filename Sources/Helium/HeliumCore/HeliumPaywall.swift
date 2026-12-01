@@ -271,8 +271,7 @@ fileprivate func resolvePaywallState(
         return .waitingForPaywallsDownload
     }
     
-    let fetchedConfig = HeliumFetchedConfigManager.shared.getConfig()
-    let paywallInfo = fetchedConfig?.triggerToPaywalls[trigger]
+    let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
     if paywallInfo?.shouldShow == false {
         return .noShow(.targetingHoldout)
     }
@@ -287,10 +286,7 @@ fileprivate func resolvePaywallState(
         }
     }
     
-    let allocationSnapshot = fetchedConfig.flatMap {
-        ExperimentAllocationSnapshot(trigger: trigger, config: $0, paywallInfo: paywallInfo)
-    }
-    let result = HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext, allocationSnapshot: allocationSnapshot)
+    let result = HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: trigger, presentationContext: presentationContext)
     
     if let viewAndSession = result.viewAndSession {
         return .ready(viewAndSession)

@@ -7,31 +7,6 @@
 
 import Foundation
 
-struct ExperimentAllocationSnapshot {
-    let generation: UUID
-    let paywallInfo: HeliumPaywallInfo
-    let fetchedConfigId: UUID
-    let experimentInfo: ExperimentInfo
-
-    var isSkipExperiment: Bool {
-        experimentInfo.hasNoPaywallArm == true || paywallInfo.shouldShow == false
-    }
-
-    init?(trigger: String, config: HeliumFetchedConfig, paywallInfo: HeliumPaywallInfo?) {
-        guard let paywallInfo,
-              let experimentInfo = config.extractExperimentInfo(trigger: trigger, paywallInfo: paywallInfo) else { return nil }
-        self.paywallInfo = paywallInfo
-        self.generation = ExperimentAllocationTracker.shared.generation
-        self.fetchedConfigId = config.fetchedConfigID
-        self.experimentInfo = experimentInfo
-    }
-
-    static func capture(trigger: String, paywallInfo: HeliumPaywallInfo?) -> ExperimentAllocationSnapshot? {
-        guard let config = HeliumFetchedConfigManager.shared.getConfig() else { return nil }
-        return ExperimentAllocationSnapshot(trigger: trigger, config: config, paywallInfo: paywallInfo)
-    }
-}
-
 /// Stored allocation details for comparison
 struct StoredAllocation: Codable {
     let experimentId: String?
@@ -66,7 +41,6 @@ private struct StoredAllocationEntry: Decodable {
 ///   when experiment details change for the user (by Helium persistent ID)
 class ExperimentAllocationTracker {
     static let shared = ExperimentAllocationTracker()
-    @HeliumAtomic private(set) var generation = UUID()
     
     private init() {
         loadStoredAllocations()
@@ -197,36 +171,30 @@ class ExperimentAllocationTracker {
     
     @discardableResult
     func recordDecision(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
-        recordDecision(trigger: trigger, snapshot: ExperimentAllocationSnapshot.capture(trigger: trigger, paywallInfo: paywallInfo), presentationContext: presentationContext)
-    }
-
-    @discardableResult
-    func recordDecision(trigger: String, snapshot: ExperimentAllocationSnapshot?, presentationContext: PaywallPresentationContext) -> Bool {
         // "No paywall" experiments are measured on presentPaywall triggers only.
         guard presentationContext.isPresentPaywall else { return false }
-        guard let snapshot, snapshot.generation == generation else { return false }
-        return recordAllocation(trigger: trigger, snapshot: snapshot, atDecision: true)
+        return recordAllocation(trigger: trigger, paywallInfo: paywallInfo, atDecision: true)
     }
 
     func recordOpen(paywallSession: PaywallSession, isFallback: Bool) {
-        guard !isFallback, !paywallSession.isFallback,
-              HeliumFetchedConfigManager.shared.getConfig() != nil,
-              let snapshot = paywallSession.allocationSnapshot,
-              snapshot.generation == generation else {
+        guard !isFallback, !paywallSession.isFallback else {
             return
         }
-        recordAllocation(trigger: paywallSession.trigger, snapshot: snapshot, atDecision: false, paywallSession: paywallSession)
+        recordAllocation(trigger: paywallSession.trigger, atDecision: false, paywallSession: paywallSession)
     }
 
     @discardableResult
-    private func recordAllocation(trigger: String, snapshot: ExperimentAllocationSnapshot, atDecision: Bool, paywallSession: PaywallSession? = nil) -> Bool {
-        var experimentInfo = snapshot.experimentInfo
+    private func recordAllocation(trigger: String, paywallInfo: HeliumPaywallInfo? = nil, atDecision: Bool, paywallSession: PaywallSession? = nil) -> Bool {
+        guard let config = HeliumFetchedConfigManager.shared.getConfig(),
+              var experimentInfo = config.extractExperimentInfo(trigger: trigger, paywallInfo: paywallInfo ?? config.triggerToPaywalls[trigger]) else { return false }
+        let paywallInfo = paywallInfo ?? config.triggerToPaywalls[trigger]
         // Need experiment ID to track allocations
         guard let experimentId = experimentInfo.experimentId, !experimentId.isEmpty else {
             return false
         }
 
-        guard snapshot.isSkipExperiment == atDecision else { return false }
+        let isSkipExperiment = experimentInfo.hasNoPaywallArm == true || paywallInfo?.shouldShow == false
+        guard isSkipExperiment == atDecision else { return false }
         
         // Get user's persistent ID
         let persistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
@@ -256,14 +224,13 @@ class ExperimentAllocationTracker {
         experimentInfo.enrolledTrigger = trigger
         
         // Fire the allocation event
-        let allocationEvent = UserAllocatedEvent(trigger: trigger, experimentInfo: experimentInfo, paywallInfo: snapshot.paywallInfo, fetchedConfigId: snapshot.fetchedConfigId)
+        let allocationEvent = UserAllocatedEvent(trigger: trigger, experimentInfo: experimentInfo)
         HeliumPaywallDelegateWrapper.shared.fireEvent(allocationEvent, paywallSession: paywallSession)
         return true
     }
     
     /// Resets all allocation tracking
     func reset() {
-        generation = UUID()
         storedAllocations.removeAll()
         UserDefaults.standard.removeObject(forKey: allocationsUserDefaultsKey)
         
