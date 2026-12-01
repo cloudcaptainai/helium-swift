@@ -213,10 +213,8 @@ public class Helium {
     ///
     /// - Note: This does not account for entitlement status or targeting holdouts. A result of `canShow == true` means the paywall content is available, not that it will necessarily be presented to the user.
     public func canShowPaywallFor(trigger: String) -> CanShowPaywallResult {
-        var paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
-        paywallInfo?.shouldShow = nil
         let upsellResult = HeliumPaywallPresenter.shared.upsellViewResultFor(
-            trigger: trigger, paywallInfo: paywallInfo, presentationContext: PaywallPresentationContext.empty)
+            trigger: trigger, presentationContext: PaywallPresentationContext.empty)
         
         let canShow = upsellResult.viewAndSession?.view != nil
         let result = CanShowPaywallResult(

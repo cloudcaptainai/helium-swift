@@ -110,12 +110,15 @@ final class PaywallSkipTests: HeliumTestCase {
         XCTAssertTrue(config.getTriggersWithMissingProducts().isEmpty)
     }
 
-    func testDeprecatedViewSkipsInsteadOfReturningConfiguredFallback() throws {
+    func testDeprecatedViewReturnsConfiguredFallbackForProductlessEntry() throws {
         try configureFallbackView()
         injectConfig(try experimentConfig())
 
-        XCTAssertNil(Helium.shared.upsellViewForTrigger(trigger: "checkout"))
-        XCTAssertNil(HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: "checkout", presentationContext: .empty).viewAndSession)
+        XCTAssertNotNil(Helium.shared.upsellViewForTrigger(trigger: "checkout"))
+        let result = HeliumPaywallPresenter.shared.upsellViewResultFor(trigger: "checkout", presentationContext: .empty)
+        XCTAssertNotNil(result.viewAndSession)
+        XCTAssertTrue(result.isFallback)
+        XCTAssertEqual(result.fallbackReason, .noProductsIOS)
         drainMainActor()
 
         let events = mockDelegate.receivedEvents
