@@ -807,6 +807,109 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
+    func testEntitledRegularDecisionEnrollsNoPaywallAssignmentAfterRefresh() throws {
+        for loading in [false, true] {
+            for shouldShow in [false, true] {
+                try assertAssignmentDuringEntitlementWait(loading: loading, committed: false, replacementShouldShow: shouldShow, entitled: true)
+            }
+        }
+    }
+
+    @MainActor
+    func testCommittedNoPaywallDecisionKeepsArmDuringEntitlementRefresh() throws {
+        for loading in [false, true] {
+            for shouldShow in [false, true] {
+                try assertAssignmentDuringEntitlementWait(loading: loading, committed: true, replacementShouldShow: shouldShow, entitled: true)
+            }
+            try assertAssignmentDuringEntitlementWait(loading: loading, committed: true, replacementShouldShow: true, replacementHasNoPaywallArm: false, entitled: true)
+        }
+    }
+
+    @MainActor
+    func testRegularLoadingResolvesNoPaywallShowAfterEntitlementWait() throws {
+        try assertAssignmentDuringEntitlementWait(loading: true, committed: false, replacementShouldShow: true, entitled: false)
+    }
+
+    @MainActor
+    func testRegularLoadingResolvesRegularAssignmentAfterEntitlementWait() throws {
+        try assertAssignmentDuringEntitlementWait(loading: true, committed: false, replacementShouldShow: true, replacementHasNoPaywallArm: false, entitled: false)
+    }
+
+    @MainActor
+    private func assertAssignmentDuringEntitlementWait(loading: Bool, committed: Bool, replacementShouldShow: Bool, replacementHasNoPaywallArm: Bool = true, entitled: Bool) throws {
+        HeliumFetchedConfigManager.reset()
+        ExperimentAllocationTracker.shared.reset()
+        try configureFallbackView()
+        var initial = try experimentConfig(shouldShow: true, hasNoPaywallArm: committed)
+        initial.triggerToPaywalls["checkout"]?.productsOfferedIOS = ["owned.product"]
+        initial.triggerToPaywalls["checkout"]?.resolvedConfig = AnyCodable([
+            "baseStack": ["componentProps": ["bundleURL": "https://example.com/bundle_entitlement_A.html"]]
+        ] as [String: Any])
+        var replacement = try experimentConfig(shouldShow: replacementShouldShow, hasNoPaywallArm: replacementHasNoPaywallArm)
+        replacement.triggerToPaywalls["checkout"]?.experimentID = "experiment-B"
+        replacement.triggerToPaywalls["checkout"]?.experimentInfo?["experimentId"] = JSON("experiment-B")
+        replacement.triggerToPaywalls["checkout"]?.paywallUUID = "paywall-B"
+        replacement.triggerToPaywalls["checkout"]?.productsOfferedIOS = ["owned.product"]
+        replacement.triggerToPaywalls["checkout"]?.resolvedConfig = AnyCodable([
+            "baseStack": ["componentProps": ["bundleURL": "https://example.com/bundle_entitlement_B.html"]]
+        ] as [String: Any])
+        HeliumAssetManager.shared.writeBundles(bundles: ["entitlement_A": "<html>A</html>", "entitlement_B": "<html>B</html>"])
+        let started = expectation(description: "Entitlement check suspended")
+        let source = SuspendedPaywallEntitlementsSource(started: started, products: entitled ? ["owned.product"] : [])
+        Helium.config.thirdPartyEntitlementsSource = source
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            Helium.config.thirdPartyEntitlementsSource = nil
+            Task { await source.release() }
+            _ = HeliumPaywallPresenter.shared.hideUpsell(animated: false)
+            drainMainActor()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        if !loading { injectConfig(initial) }
+        let eventStart = mockDelegate.receivedEvents.count
+        var notShown: PaywallNotShownReason?
+        Helium.shared.presentPaywall(
+            trigger: "checkout",
+            config: PaywallPresentationConfig(presentFromViewController: root, dontShowIfAlreadyEntitled: true, loadingBudget: 10),
+            onPaywallNotShown: { notShown = $0 }
+        )
+        if loading {
+            waitForEventDispatch { (root.presentedViewController as? HeliumViewController)?.isLoading == true }
+            injectConfig(initial)
+            NotificationCenter.default.post(name: NSNotification.Name("HeliumConfigDownloadComplete"), object: nil)
+        }
+        wait(for: [started], timeout: 3)
+        injectConfig(replacement)
+        Task { await source.release() }
+        waitForEventDispatch {
+            notShown != nil || self.mockDelegate.receivedEvents.dropFirst(eventStart).contains { $0 is PaywallOpenEvent }
+        }
+        drainMainActor()
+        let events = Array(mockDelegate.receivedEvents.dropFirst(eventStart))
+        let allocations = events.compactMap { $0 as? UserAllocatedEvent }
+        let expectedConfig = committed ? initial : replacement
+        let expectedInfo = try XCTUnwrap(expectedConfig.triggerToPaywalls["checkout"])
+        XCTAssertEqual(allocations.map { $0.experimentInfo.experimentId }, [expectedInfo.experimentID])
+        XCTAssertEqual(allocations.first?.decisionConfigId, expectedConfig.fetchedConfigID)
+        XCTAssertTrue(events.first { $0 is UserAllocatedEvent || $0 is PaywallOpenEvent || $0 is PaywallSkippedEvent } is UserAllocatedEvent)
+        if !committed && !replacementShouldShow {
+            XCTAssertEqual(notShown, .targetingHoldout)
+        } else if entitled {
+            XCTAssertEqual(notShown, .alreadyEntitled)
+        } else {
+            XCTAssertNil(notShown)
+            let session = try XCTUnwrap(root.presentedViewController as? HeliumViewController).paywallSession
+            XCTAssertEqual(session.paywallInfo?.paywallUUID, expectedInfo.paywallUUID)
+            XCTAssertEqual(session.allocationSnapshot?.fetchedConfigId, expectedConfig.fetchedConfigID)
+        }
+        XCTAssertFalse(events.contains { $0 is PaywallOpenFailedEvent })
+    }
+
+    @MainActor
     func testPresentPaywallEnrollsFlaggedShowAssignmentResolvedAfterEntitlementCheck() throws {
         try assertModalResolvesLatestConfigAfterEntitlementCheck(hasNoPaywallArm: true)
     }
