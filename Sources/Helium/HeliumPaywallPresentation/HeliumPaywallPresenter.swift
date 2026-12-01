@@ -146,11 +146,22 @@ class HeliumPaywallPresenter {
     func presentUpsell(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext, claim: PresentationClaim? = nil, allocationSnapshot: ExperimentAllocationSnapshot? = nil) {
         let allocationSnapshot = allocationSnapshot ?? ExperimentAllocationSnapshot.capture(trigger: trigger, paywallInfo: paywallInfo)
         Task { @MainActor in
+            let generation = ExperimentAllocationTracker.shared.generation
+            let presentingPaywall = paywallsDisplayed.last
+            let requestIsValid = { @MainActor in
+                generation == ExperimentAllocationTracker.shared.generation &&
+                !self.presentationWasOvertaken(claim) &&
+                (presentingPaywall.map { parent in self.paywallsDisplayed.contains { $0 === parent } } ?? true)
+            }
             if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext) {
                 releasePresentationClaim(claim)
                 return
             }
             let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext)
+            guard requestIsValid() else {
+                releasePresentationClaim(claim)
+                return
+            }
             let committedSnapshot = allocationSnapshot.flatMap { $0.isSkipExperiment ? $0 : nil }
             let fetchedConfig = HeliumFetchedConfigManager.shared.getConfig()
             let resolvedPaywallInfo = committedSnapshot?.paywallInfo ?? fetchedConfig?.triggerToPaywalls[trigger]
@@ -287,6 +298,11 @@ class HeliumPaywallPresenter {
             return
         }
         loadingPaywall.hasCommittedLoadingDecision = true
+        let generation = ExperimentAllocationTracker.shared.generation
+        let requestIsValid = { @MainActor in
+            generation == ExperimentAllocationTracker.shared.generation && loadingPaywall.isLoading &&
+            self.paywallsDisplayed.contains { $0 === loadingPaywall }
+        }
         
         // Get context from the loading paywall's stored context
         let context = loadingPaywall.presentationContext
@@ -305,6 +321,7 @@ class HeliumPaywallPresenter {
         }
         
         let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context)
+        guard requestIsValid() else { return }
         if allocationSnapshot?.isSkipExperiment != true {
             let fetchedConfig = HeliumFetchedConfigManager.shared.getConfig()
             paywallInfo = fetchedConfig?.triggerToPaywalls[trigger]
@@ -634,6 +651,7 @@ class HeliumPaywallPresenter {
     }
     
     func hideAllUpsells(onComplete: (() -> Void)? = nil) {
+        activePresentationClaim = nil
         if paywallsDisplayed.isEmpty {
             onComplete?()
             return

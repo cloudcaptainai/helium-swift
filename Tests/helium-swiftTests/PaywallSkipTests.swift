@@ -807,6 +807,15 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
+    func testResetDuringEntitlementWaitCannotEnrollOrRenderDismissedRequest() throws {
+        for loading in [false, true] {
+            for shouldShow in [false, true] {
+                try assertAssignmentDuringEntitlementWait(loading: loading, committed: false, replacementShouldShow: shouldShow, entitled: true, resetDuringWait: true)
+            }
+        }
+    }
+
+    @MainActor
     func testEntitledRegularDecisionEnrollsNoPaywallAssignmentAfterRefresh() throws {
         for loading in [false, true] {
             for shouldShow in [false, true] {
@@ -836,7 +845,7 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
-    private func assertAssignmentDuringEntitlementWait(loading: Bool, committed: Bool, replacementShouldShow: Bool, replacementHasNoPaywallArm: Bool = true, entitled: Bool) throws {
+    private func assertAssignmentDuringEntitlementWait(loading: Bool, committed: Bool, replacementShouldShow: Bool, replacementHasNoPaywallArm: Bool = true, entitled: Bool, resetDuringWait: Bool = false) throws {
         HeliumFetchedConfigManager.reset()
         ExperimentAllocationTracker.shared.reset()
         try configureFallbackView()
@@ -864,8 +873,10 @@ final class PaywallSkipTests: HeliumTestCase {
         defer {
             Helium.config.thirdPartyEntitlementsSource = nil
             Task { await source.release() }
+            waitForEventDispatch { root.presentedViewController?.isBeingPresented != true }
             _ = HeliumPaywallPresenter.shared.hideUpsell(animated: false)
             drainMainActor()
+            waitForEventDispatch { root.presentedViewController == nil }
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -883,8 +894,40 @@ final class PaywallSkipTests: HeliumTestCase {
             NotificationCenter.default.post(name: NSNotification.Name("HeliumConfigDownloadComplete"), object: nil)
         }
         wait(for: [started], timeout: 3)
+        if resetDuringWait {
+            if loading {
+                let controller = try XCTUnwrap(root.presentedViewController as? HeliumViewController)
+                HeliumPaywallPresenter.shared.cleanUpPaywall(heliumViewController: controller)
+                HeliumFetchedConfigManager.reset()
+            } else {
+                let reset = expectation(description: "Reset invalidated the request")
+                Helium.resetHelium(onComplete: { reset.fulfill() })
+                wait(for: [reset], timeout: 3)
+            }
+            Helium.shared.markInitializedForTesting()
+        }
         injectConfig(replacement)
         Task { await source.release() }
+        if resetDuringWait {
+            waitForEventDispatch(timeout: 1) {
+                notShown != nil || self.mockDelegate.receivedEvents.dropFirst(eventStart).contains { $0 is UserAllocatedEvent || $0 is PaywallOpenEvent }
+            }
+            drainMainActor()
+            let events = Array(mockDelegate.receivedEvents.dropFirst(eventStart))
+            XCTAssertFalse(events.contains { $0 is UserAllocatedEvent })
+            XCTAssertFalse(events.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent || $0 is PaywallSkippedEvent })
+            if loading {
+                XCTAssertTrue((root.presentedViewController as? HeliumViewController)?.isLoading == true)
+            } else {
+                XCTAssertNil(root.presentedViewController)
+            }
+            XCTAssertNil(notShown)
+            let info = try XCTUnwrap(replacement.extractExperimentInfo(trigger: "checkout"))
+            XCTAssertFalse(ExperimentAllocationTracker.shared.getEnrollmentInfo(
+                persistentId: HeliumIdentityManager.shared.getHeliumPersistentId(), trigger: "checkout", experimentInfo: info
+            ).isEnrolled)
+            return
+        }
         waitForEventDispatch {
             notShown != nil || self.mockDelegate.receivedEvents.dropFirst(eventStart).contains { $0 is PaywallOpenEvent }
         }
