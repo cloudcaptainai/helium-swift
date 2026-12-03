@@ -95,9 +95,8 @@ class HeliumPaywallPresenter {
     
     private func paywallEntitlementsCheck(trigger: String, context: PaywallPresentationContext) async -> Bool {
         if context.config.dontShowIfAlreadyEntitled {
-            let skipIt = await Helium.entitlements.hasEntitlementForPaywall(trigger: trigger)
+            let skipIt = await HeliumEntitlementsManager.shared.hasEntitlementForPaywall(trigger: trigger, considerAssociatedSubscriptions: false)
             if skipIt == true {
-                handleAlreadyEntitledSkip(trigger: trigger, context: context)
                 return true
             }
         }
@@ -120,23 +119,22 @@ class HeliumPaywallPresenter {
     }
     
     func skipPaywallIfNeeded(trigger: String, presentationContext: PaywallPresentationContext) -> Bool {
-        let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
+        skipPaywallIfNeeded(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: presentationContext)
+    }
+
+    private func skipPaywallIfNeeded(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
         if paywallInfo?.shouldShow == false {
+            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
             handlePaywallSkip(trigger: trigger)
-            presentationContext.onPaywallNotShown?(.targetingHoldout)
+            if !presentationContext.isSecondTry {
+                presentationContext.onPaywallNotShown?(.targetingHoldout)
+            }
             return true
         }
         return false
     }
     
     func handlePaywallSkip(trigger: String) {
-        // Fire allocation event even when paywall is skipped
-        ExperimentAllocationTracker.shared.trackAllocationIfNeeded(
-            trigger: trigger,
-            isFallback: false,
-            paywallSession: nil
-        )
-        
         HeliumPaywallDelegateWrapper.shared.fireEvent(
             PaywallSkippedEvent(triggerName: trigger),
             paywallSession: nil
@@ -145,11 +143,16 @@ class HeliumPaywallPresenter {
     
     func presentUpsell(trigger: String, presentationContext: PaywallPresentationContext, claim: PresentationClaim? = nil) {
         Task { @MainActor in
-            if await paywallEntitlementsCheck(trigger: trigger, context: presentationContext) {
+            if skipPaywallIfNeeded(trigger: trigger, presentationContext: presentationContext) {
                 releasePresentationClaim(claim)
                 return
             }
-            
+            let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext)
+            if alreadyEntitled {
+                handleAlreadyEntitledSkip(trigger: trigger, context: presentationContext)
+                releasePresentationClaim(claim)
+                return
+            }
             let upsellViewResult = upsellViewResultFor(trigger: trigger, presentationContext: presentationContext)
             guard let viewAndSession = upsellViewResult.viewAndSession else {
                 releasePresentationClaim(claim)
@@ -187,29 +190,35 @@ class HeliumPaywallPresenter {
 
     @MainActor
     private func beginPresentation(trigger: String, presentationContext: PaywallPresentationContext) {
-        let config = presentationContext.config
-        guard let claim = claimPresentation() else {
-            // Only allow one paywall to be presented at a time. (Exception being second try paywalls.)
-            // Note that this is a special "open fail" case -- session and presentationContext are intentionally not availalbe
-            // for the event because we don't want to call `onPaywallNotShown` for this.
-            HeliumLogger.log(.warn, category: .ui, "Paywall already being presented, skipping", metadata: ["trigger": trigger])
-            HeliumPaywallDelegateWrapper.shared.fireEvent(
-                PaywallOpenFailedEvent(
-                    triggerName: trigger,
-                    paywallName: Helium.shared.fetchedPaywallInfo(trigger: trigger)?.paywallTemplateName ?? "unknown",
-                    error: "A paywall is already being presented.",
-                    paywallUnavailableReason: .alreadyPresented,
-                    loadingBudgetMS: config.loadingBudgetForAnalyticsMS,
-                    secondTry: presentationContext.isSecondTry
-                ),
-                paywallSession: nil
-            )
-            return
-        }
-
         Task { @MainActor in
+            let config = presentationContext.config
+            let paywallsLoaded = Helium.shared.paywallsLoaded()
+            let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
+            if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext) {
+                return
+            }
+            ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
+            guard let claim = claimPresentation() else {
+                // Only allow one paywall to be presented at a time. (Exception being second try paywalls.)
+                // Note that this is a special "open fail" case -- session and presentationContext are intentionally not availalbe
+                // for the event because we don't want to call `onPaywallNotShown` for this.
+                HeliumLogger.log(.warn, category: .ui, "Paywall already being presented, skipping", metadata: ["trigger": trigger])
+                HeliumPaywallDelegateWrapper.shared.fireEvent(
+                    PaywallOpenFailedEvent(
+                        triggerName: trigger,
+                        paywallName: Helium.shared.fetchedPaywallInfo(trigger: trigger)?.paywallTemplateName ?? "unknown",
+                        error: "A paywall is already being presented.",
+                        paywallUnavailableReason: .alreadyPresented,
+                        loadingBudgetMS: config.loadingBudgetForAnalyticsMS,
+                        secondTry: presentationContext.isSecondTry
+                    ),
+                    paywallSession: nil
+                )
+                return
+            }
+
             // Check if paywall is ready
-            if Helium.shared.paywallsLoaded() {
+            if paywallsLoaded {
                 presentUpsell(trigger: trigger, presentationContext: presentationContext, claim: claim)
                 return
             }
@@ -255,9 +264,11 @@ class HeliumPaywallPresenter {
     
     @MainActor
     private func updateLoadingPaywall(trigger: String) async {
-        guard let loadingPaywall = paywallsDisplayed.first(where: { $0.trigger == trigger && $0.isLoading }) else {
+        guard let loadingPaywall = paywallsDisplayed.first(where: { $0.trigger == trigger && $0.isLoading }),
+              !loadingPaywall.hasCommittedLoadingDecision else {
             return
         }
+        loadingPaywall.hasCommittedLoadingDecision = true
         
         // Get context from the loading paywall's stored context
         let context = loadingPaywall.presentationContext
@@ -266,8 +277,11 @@ class HeliumPaywallPresenter {
             hideUpsell()
             return
         }
-        
-        if await paywallEntitlementsCheck(trigger: trigger, context: context) {
+        ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: context)
+
+        let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context)
+        if alreadyEntitled {
+            handleAlreadyEntitledSkip(trigger: trigger, context: context)
             hideUpsell()
             return
         }
@@ -647,12 +661,7 @@ class HeliumPaywallPresenter {
         
         let event: HeliumEvent
         if openEvent {
-            ExperimentAllocationTracker.shared.trackAllocationIfNeeded(
-                trigger: paywallVC.trigger,
-                isFallback: paywallVC.isFallback,
-                paywallSession: paywallVC.paywallSession
-            )
-            
+            ExperimentAllocationTracker.shared.recordOpen(paywallSession: paywallVC.paywallSession, isFallback: paywallVC.isFallback)
             let loadTimeTakenMS = paywallVC.loadTimeTakenMS
             let loadingBudgetMS = paywallVC.presentationContext.config.loadingBudgetForAnalyticsMS
             
@@ -755,7 +764,7 @@ extension HeliumPaywallPresenter {
                     fallbackReason: nil,
                     filePath: filePath,
                     backupFilePath: backupFilePath,
-                    resolvedConfig: HeliumFetchedConfigManager.shared.getResolvedConfigJSONForTrigger(trigger)
+                    resolvedConfig: JSON(templatePaywallInfo.resolvedConfig.value)
                 ))
                 HeliumLogger.log(.debug, category: .ui, "Created paywall view for trigger", metadata: ["trigger": trigger])
                 return PaywallViewResult(viewAndSession: PaywallViewAndSession(view: paywallView, paywallSession: paywallSession), fallbackReason: nil)

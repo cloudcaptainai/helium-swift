@@ -49,7 +49,7 @@ class ExperimentAllocationTracker {
         heliumAppSupportDirectory?.appendingPathComponent(allocationsFileName)
     }
     
-    /// Loads stored allocations - tries UserDefaults first, falls back to file
+    /// Loads stored allocations from UserDefaults or the file backup.
     private func loadStoredAllocations() {
         // Try UserDefaults first
         if let data = UserDefaults.standard.data(forKey: allocationsUserDefaultsKey),
@@ -58,7 +58,6 @@ class ExperimentAllocationTracker {
             return
         }
         
-        // Fallback to file
         if let fileURL = allocationsFileURL,
            let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([String: StoredAllocation].self, from: data) {
@@ -164,31 +163,32 @@ class ExperimentAllocationTracker {
         return true
     }
     
-    /// Tracks allocation and fires UserAllocatedEvent if this is the first time
-    /// this user is allocated to this experiment, or if the experiment details have changed
-    ///
-    /// - Parameters:
-    ///   - trigger: The trigger name being displayed
-    ///   - isFallback: Whether this is a fallback paywall
-    ///
-    /// - Note: This method only fires events when the user doesn't have an existing
-    ///   allocation or when the allocation details have changed
-    func trackAllocationIfNeeded(trigger: String, isFallback: Bool, paywallSession: PaywallSession?) {
-        // Don't fire for fallbacks
-        guard !isFallback else {
+    @discardableResult
+    func recordDecision(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
+        // "No paywall" experiments are measured on presentPaywall triggers only.
+        guard presentationContext.isPresentPaywall, !presentationContext.isSecondTry else { return false }
+        return recordAllocation(trigger: trigger, paywallInfo: paywallInfo, atDecision: true)
+    }
+
+    func recordOpen(paywallSession: PaywallSession, isFallback: Bool) {
+        guard !isFallback, !paywallSession.isFallback, !paywallSession.isSecondTry else {
             return
         }
-        
-        // Extract experiment info
+        recordAllocation(trigger: paywallSession.trigger, atDecision: false, paywallSession: paywallSession)
+    }
+
+    @discardableResult
+    private func recordAllocation(trigger: String, paywallInfo: HeliumPaywallInfo? = nil, atDecision: Bool, paywallSession: PaywallSession? = nil) -> Bool {
         guard let config = HeliumFetchedConfigManager.shared.getConfig(),
-              var experimentInfo = config.extractExperimentInfo(trigger: trigger) else {
-            return
-        }
-        
+              var experimentInfo = config.extractExperimentInfo(trigger: trigger, paywallInfo: paywallInfo ?? config.triggerToPaywalls[trigger]) else { return false }
+        let paywallInfo = paywallInfo ?? config.triggerToPaywalls[trigger]
         // Need experiment ID to track allocations
         guard let experimentId = experimentInfo.experimentId, !experimentId.isEmpty else {
-            return
+            return false
         }
+
+        let isSkipExperiment = experimentInfo.hasNoPaywallArm == true || paywallInfo?.shouldShow == false
+        guard isSkipExperiment == atDecision else { return false }
         
         // Get user's persistent ID
         let persistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
@@ -201,7 +201,7 @@ class ExperimentAllocationTracker {
         // Check both new and legacy keys for existing allocation
         let existingAllocation = storedAllocations[newKey] ?? storedAllocations[legacyKey]
         guard shouldFireAllocationEvent(current: currentAllocation, existing: existingAllocation) else {
-            return  // No change, don't fire event
+            return true  // No change, don't fire event
         }
         
         // Store the new allocation using experiment ID key
@@ -219,8 +219,8 @@ class ExperimentAllocationTracker {
         
         // Fire the allocation event
         let allocationEvent = UserAllocatedEvent(trigger: trigger, experimentInfo: experimentInfo)
-        // Include paywall session if available but note that it will not be available for holdouts
         HeliumPaywallDelegateWrapper.shared.fireEvent(allocationEvent, paywallSession: paywallSession)
+        return true
     }
     
     /// Resets all allocation tracking

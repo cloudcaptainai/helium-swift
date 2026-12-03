@@ -16,6 +16,7 @@ enum FallbackPaywallType {
 /// Presentation context for a single paywall presentation
 struct PaywallPresentationContext {
     var isSecondTry: Bool = false
+    var isPresentPaywall: Bool = false
     let config: PaywallPresentationConfig
     let eventHandlers: PaywallEventHandlers?
     let onEntitled: ((PaywallEntitledEvent) -> Void)?
@@ -45,7 +46,7 @@ struct PaywallSession {
         return fallbackType != .notFallback
     }
     
-    private let paywallInfo: HeliumPaywallInfo?
+    let paywallInfo: HeliumPaywallInfo?
     var paywallInfoWithBackups: HeliumPaywallInfo? {
         if let paywallInfo {
             return paywallInfo

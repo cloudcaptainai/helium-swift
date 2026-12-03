@@ -146,6 +146,7 @@ public class Helium {
         ))
 
         let presentationContext = PaywallPresentationContext(
+            isPresentPaywall: true,
             config: config,
             eventHandlers: eventHandlers,
             onEntitled: onEntitled,

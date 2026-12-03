@@ -276,17 +276,9 @@ class HeliumActionsDelegate: ObservableObject {
         if hiddenBehindSecondTry {
             return
         }
-        
-        // Track experiment allocation for embedded/triggered views
-        // Determine if this is a fallback by checking if it's in the fetched config
-        let isFallback = fallbackReason != nil
-        
-        ExperimentAllocationTracker.shared.trackAllocationIfNeeded(
-            trigger: trigger,
-            isFallback: isFallback,
-            paywallSession: paywallSession
-        )
-        
+
+        ExperimentAllocationTracker.shared.recordOpen(paywallSession: paywallSession, isFallback: fallbackReason != nil)
+
         let event = PaywallOpenEvent(
             triggerName: trigger,
             paywallName: paywallInfo.paywallTemplateName,
