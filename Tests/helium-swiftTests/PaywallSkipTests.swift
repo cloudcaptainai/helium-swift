@@ -52,7 +52,7 @@ final class PaywallSkipTests: HeliumTestCase {
         super.tearDown()
     }
 
-    private func experimentConfig(shouldShow: Bool = false, hasNoPaywallArm: Bool? = nil) throws -> HeliumFetchedConfig {
+    private func experimentConfig(shouldShow: Bool = false, hasNoPaywallArm: Bool? = nil, trigger: String = "checkout") throws -> HeliumFetchedConfig {
         let fixture = #"""
         {"shouldShow":false,"experimentID":"exp-flow","paywallID":0,"paywallUUID":"synthetic-arm","paywallVersionUUID":"","paywallTemplateName":"Your paywall","productsOffered":[],"productsOfferedIOS":[],"productsOfferedAndroid":[],"productsOfferedStripe":[],"productsOfferedPaddle":[],"webProductsOfferedStripe":[],"webProductsOfferedPaddle":[],"fallbackPaywallName":"","resolvedConfig":{},"additionalPaywallFields":{},"experimentInfo":{"experimentId":"exp-flow","experimentName":"A/A","experimentType":"A/B/n test","experimentMetadata":{},"experimentVersionId":"skip-version","audienceId":"1","audienceData":"{}","chosenVariantDetails":{"allocationId":"synthetic-arm","allocationName":"Your paywall","allocationIndex":0,"allocationMetadata":{"paywall_id":"synthetic-arm","percentage":50,"variant_type":"control","variant_name":"Your paywall","show_paywall":false}},"hashDetails":{"hashedUserId":"u1","hashedUserIdBucket1To100":42,"hashMethod":"HASH_USER_ID"}}}
         """#
@@ -63,7 +63,7 @@ final class PaywallSkipTests: HeliumTestCase {
             object["experimentInfo"] = experimentInfo
         }
         var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(makeTestConfig(triggers: [:]))) as? [String: Any])
-        envelope["triggerToPaywalls"] = ["checkout": object]
+        envelope["triggerToPaywalls"] = [trigger: object]
         let data = try JSONSerialization.data(withJSONObject: envelope)
         return try JSONDecoder().decode(HeliumFetchedConfig.self, from: data)
     }
@@ -454,34 +454,43 @@ final class PaywallSkipTests: HeliumTestCase {
     @MainActor
     func testInlineSkipExperimentsDoNotAllocateAndStillReportHoldout() async throws {
         Helium.shared.markInitializedForTesting()
+        defer { Helium.config.purchaseDelegate = mockDelegate }
         for viewType in [PaywallOpenViewType.embedded, .triggered] {
             for flag: Bool? in [nil, false, true] {
+                let trigger = "inline-\(viewType)-\(String(describing: flag))"
                 ExperimentAllocationTracker.shared.reset()
-                injectConfig(try experimentConfig(hasNoPaywallArm: flag))
-                let start = mockDelegate.receivedEvents.count
-                let notShown = expectation(description: "Inline targeting holdout")
+                injectConfig(try experimentConfig(hasNoPaywallArm: flag, trigger: trigger))
+                let delegate = MockHeliumPaywallDelegate()
+                Helium.config.purchaseDelegate = delegate
+                let notShown = expectation(description: "Inline targeting holdout: \(trigger)")
+                let disappeared = expectation(description: "Inline teardown: \(trigger)")
+                let skipped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    delegate.receivedEvents.contains { ($0 as? PaywallSkippedEvent)?.triggerName == trigger }
+                }, object: nil)
                 let content: (PaywallNotShownReason) -> AnyView = { reason in
                     AnyView(Color.clear.onAppear {
                         XCTAssertEqual(reason, .targetingHoldout)
                         notShown.fulfill()
+                    }.onDisappear {
+                        disappeared.fulfill()
                     })
                 }
                 let view = HeliumPaywall(
-                    trigger: "checkout", config: PaywallPresentationConfig(loadingBudget: 0),
+                    trigger: trigger, config: PaywallPresentationConfig(loadingBudget: 0),
                     whenPaywallNotShown: content
                 ).environment(\.paywallPresentationState, HeliumPaywallPresentationState(viewType: viewType))
                 let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
-                window.rootViewController = UIHostingController(rootView: view)
+                let hosting = UIHostingController(rootView: AnyView(view))
+                window.rootViewController = hosting
                 window.makeKeyAndVisible()
-                defer {
-                    window.rootViewController?.dismiss(animated: false)
-                    window.isHidden = true
-                    window.rootViewController = nil
-                }
-                await fulfillment(of: [notShown], timeout: 3)
-                waitForEventDispatch { self.mockDelegate.receivedEvents.dropFirst(start).contains { $0 is PaywallSkippedEvent } }
-                let events = Array(mockDelegate.receivedEvents.dropFirst(start))
-                XCTAssertEqual(events.filter { $0 is PaywallSkippedEvent }.count, 1)
+                await fulfillment(of: [notShown, skipped], timeout: 3)
+                hosting.rootView = AnyView(EmptyView())
+                await fulfillment(of: [disappeared], timeout: 3)
+                window.isHidden = true
+                window.rootViewController = nil
+                let events = delegate.receivedEvents
+                let skippedEvents = events.compactMap { $0 as? PaywallSkippedEvent }.filter { $0.triggerName == trigger }
+                XCTAssertEqual(skippedEvents.count, 1)
                 XCTAssertFalse(events.contains { $0 is UserAllocatedEvent || $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent })
             }
         }
