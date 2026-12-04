@@ -45,61 +45,6 @@ struct CodableScreenInfo: Codable {
     )
 }
 
-class ScreenInfoHelper {
-    static let shared = ScreenInfoHelper()
-
-    @HeliumAtomic private var cached: CodableScreenInfo?
-
-    private init() {}
-
-    func warmUp() {
-        if Thread.isMainThread {
-            cached = Self.readFromMainThread()
-        } else {
-            DispatchQueue.main.async { self.cached = Self.readFromMainThread() }
-        }
-    }
-
-    func refreshOnMain() async {
-        await MainActor.run { cached = Self.readFromMainThread() }
-    }
-
-    func resetForTesting() {
-        cached = nil
-    }
-
-    // UIScreen is main-thread-only UIKit API, so off-main callers get the last main-thread snapshot rather than a sync hop that could deadlock.
-    func current() -> CodableScreenInfo {
-        if Thread.isMainThread {
-            let info = Self.readFromMainThread()
-            cached = info
-            return info
-        }
-        warmUp()
-        return cached ?? .unavailable
-    }
-
-    private static func readFromMainThread() -> CodableScreenInfo {
-        let screen = UIScreen.main
-        return CodableScreenInfo(
-            brightness: Float(screen.brightness),
-            nativeBoundsWidth: screen.nativeBounds.width.toInt() ?? -1,
-            nativeBoundsHeight: screen.nativeBounds.height.toInt() ?? -1,
-            nativeScale: Float(screen.nativeScale),
-            boundsWidth: min(
-                screen.bounds.width.toInt() ?? -1,
-                screen.bounds.height.toInt() ?? -1,
-            ),
-            boundsHeight: max(
-                screen.bounds.width.toInt() ?? -1,
-                screen.bounds.height.toInt() ?? -1,
-            ),
-            scale: Int(screen.scale),
-            isDarkModeEnabled: screen.traitCollection.userInterfaceStyle == .dark
-        )
-    }
-}
-
 struct CodableApplicationInfo: Codable {
     var version: String?
     var build: String?

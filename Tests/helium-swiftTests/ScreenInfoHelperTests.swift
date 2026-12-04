@@ -50,11 +50,11 @@ final class ScreenInfoHelperTests: XCTestCase {
         XCTAssertEqual(offMain?.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
     }
 
-    func testRefreshOnMainFromBackgroundTaskPopulatesCache() async {
+    func testWarmUpIfNeededFromBackgroundTaskPopulatesCache() async {
         ScreenInfoHelper.shared.resetForTesting()
 
         let info = await Task.detached(priority: .utility) {
-            await ScreenInfoHelper.shared.refreshOnMain()
+            await ScreenInfoHelper.shared.warmUpIfNeeded()
             XCTAssertFalse(Thread.isMainThread)
             return ScreenInfoHelper.shared.current()
         }.value
