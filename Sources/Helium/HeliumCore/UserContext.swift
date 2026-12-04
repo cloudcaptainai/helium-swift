@@ -32,6 +32,64 @@ struct CodableScreenInfo: Codable {
     var boundsHeight: Int
     var scale: Int
     var isDarkModeEnabled: Bool
+
+    static let unavailable = CodableScreenInfo(
+        brightness: -1,
+        nativeBoundsWidth: -1,
+        nativeBoundsHeight: -1,
+        nativeScale: -1,
+        boundsWidth: -1,
+        boundsHeight: -1,
+        scale: -1,
+        isDarkModeEnabled: false
+    )
+}
+
+class ScreenInfoHelper {
+    static let shared = ScreenInfoHelper()
+
+    @HeliumAtomic private var cached: CodableScreenInfo?
+
+    private init() {}
+
+    func warmUp() {
+        if Thread.isMainThread {
+            cached = Self.readFromMainThread()
+        } else {
+            DispatchQueue.main.async { self.cached = Self.readFromMainThread() }
+        }
+    }
+
+    // UIScreen is main-thread-only UIKit API, so off-main callers get the last main-thread snapshot rather than a sync hop that could deadlock.
+    func current() -> CodableScreenInfo {
+        if Thread.isMainThread {
+            let info = Self.readFromMainThread()
+            cached = info
+            return info
+        }
+        warmUp()
+        return cached ?? .unavailable
+    }
+
+    private static func readFromMainThread() -> CodableScreenInfo {
+        let screen = UIScreen.main
+        return CodableScreenInfo(
+            brightness: Float(screen.brightness),
+            nativeBoundsWidth: screen.nativeBounds.width.toInt() ?? -1,
+            nativeBoundsHeight: screen.nativeBounds.height.toInt() ?? -1,
+            nativeScale: Float(screen.nativeScale),
+            boundsWidth: min(
+                screen.bounds.width.toInt() ?? -1,
+                screen.bounds.height.toInt() ?? -1,
+            ),
+            boundsHeight: max(
+                screen.bounds.width.toInt() ?? -1,
+                screen.bounds.height.toInt() ?? -1,
+            ),
+            scale: Int(screen.scale),
+            isDarkModeEnabled: UITraitCollection.current.userInterfaceStyle == .dark
+        )
+    }
 }
 
 struct CodableApplicationInfo: Codable {
@@ -257,22 +315,7 @@ public struct CodableUserContext: Codable {
             storefrontCurrency: AppStoreCountryHelper.shared.getStorefrontCurrency()
         )
 
-        let screenInfo = CodableScreenInfo(
-            brightness: Float(UIScreen.main.brightness),
-            nativeBoundsWidth: UIScreen.main.nativeBounds.width.toInt() ?? -1,
-            nativeBoundsHeight: UIScreen.main.nativeBounds.height.toInt() ?? -1,
-            nativeScale: Float(UIScreen.main.nativeScale),
-            boundsWidth: min(
-                UIScreen.main.bounds.width.toInt() ?? -1,
-                UIScreen.main.bounds.height.toInt() ?? -1,
-            ),
-            boundsHeight: max(
-                UIScreen.main.bounds.width.toInt() ?? -1,
-                UIScreen.main.bounds.height.toInt() ?? -1,
-            ),
-            scale: Int(UIScreen.main.scale),
-            isDarkModeEnabled: UITraitCollection.current.userInterfaceStyle == .dark
-        )
+        let screenInfo = ScreenInfoHelper.shared.current()
         
         let applicationInfo = createApplicationInfo()
 

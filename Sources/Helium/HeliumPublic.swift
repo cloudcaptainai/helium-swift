@@ -54,6 +54,7 @@ public class Helium {
         }
         SdkApiCallTracker.shared.markInitialized()
 
+        ScreenInfoHelper.shared.warmUp()
         Task { await ApplePayHelper.shared.warmUp() }
 
         HeliumObservabilityManager.shared.setUp()
