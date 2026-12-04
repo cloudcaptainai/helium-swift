@@ -3,15 +3,19 @@ import UIKit
 
 class ScreenInfoHelper {
     static let shared = ScreenInfoHelper()
+    static let firstReadWaitBudget: TimeInterval = 1
 
     @HeliumAtomic private var cached: CodableScreenInfo?
     @HeliumAtomic private var refreshScheduled = false
+    private let firstRead = DispatchGroup()
 
-    private init() {}
+    private init() {
+        firstRead.enter()
+    }
 
     func warmUp() {
         if Thread.isMainThread {
-            cached = Self.readFromMainThread()
+            store(Self.readFromMainThread())
             return
         }
         let shouldSchedule = _refreshScheduled.withValue { scheduled -> Bool in
@@ -21,31 +25,47 @@ class ScreenInfoHelper {
         }
         guard shouldSchedule else { return }
         DispatchQueue.main.async {
-            self.cached = Self.readFromMainThread()
+            self.store(Self.readFromMainThread())
             self.refreshScheduled = false
         }
     }
 
     func warmUpIfNeeded() async {
         guard cached == nil else { return }
-        await MainActor.run { cached = Self.readFromMainThread() }
+        await MainActor.run { store(Self.readFromMainThread()) }
     }
 
     func resetForTesting() {
-        cached = nil
+        _cached.withValue { value in
+            if value != nil { firstRead.enter() }
+            value = nil
+        }
         refreshScheduled = false
     }
 
-    // UIScreen is main-thread-only UIKit API, so off-main callers get the last main-thread snapshot rather than a sync hop that could deadlock.
+    // UIScreen is main-thread-only UIKit API, so off-main callers get the last main-thread snapshot (waiting briefly only for the very first one) rather than a sync hop that could deadlock.
     func current() -> CodableScreenInfo {
         if Thread.isMainThread {
             let info = Self.readFromMainThread()
-            cached = info
+            store(info)
             return info
         }
-        let snapshot = cached
+        if let snapshot = cached {
+            warmUp()
+            return snapshot
+        }
         warmUp()
-        return snapshot ?? .unavailable
+        _ = firstRead.wait(timeout: .now() + Self.firstReadWaitBudget)
+        return cached ?? .unavailable
+    }
+
+    private func store(_ info: CodableScreenInfo) {
+        let isFirst = _cached.withValue { value -> Bool in
+            let wasEmpty = value == nil
+            value = info
+            return wasEmpty
+        }
+        if isFirst { firstRead.leave() }
     }
 
     private static func readFromMainThread() -> CodableScreenInfo {

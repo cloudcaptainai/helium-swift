@@ -35,7 +35,7 @@ final class ScreenInfoHelperTests: XCTestCase {
         XCTAssertTrue((0...1).contains(offMain?.brightness ?? -1))
     }
 
-    func testOffMainReadBeforeAnyMainReadReturnsUnavailable() {
+    func testOffMainReadBeforeAnyMainReadWaitsForFirstSnapshot() {
         ScreenInfoHelper.shared.resetForTesting()
         let done = expectation(description: "off-main read before warm-up")
         var offMain: CodableScreenInfo?
@@ -46,8 +46,25 @@ final class ScreenInfoHelperTests: XCTestCase {
         }
         wait(for: [done], timeout: 5)
 
+        XCTAssertEqual(offMain?.scale, Int(UIScreen.main.scale))
+        XCTAssertNotEqual(offMain?.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
+    }
+
+    func testOffMainReadWithMainBlockedFallsBackToUnavailable() {
+        ScreenInfoHelper.shared.resetForTesting()
+        let done = DispatchSemaphore(value: 0)
+        var offMain: CodableScreenInfo?
+        let start = Date()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            offMain = ScreenInfoHelper.shared.current()
+            done.signal()
+        }
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+
         XCTAssertEqual(offMain?.scale, CodableScreenInfo.unavailable.scale)
-        XCTAssertEqual(offMain?.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), ScreenInfoHelper.firstReadWaitBudget)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
     }
 
     func testWarmUpIfNeededFromBackgroundTaskPopulatesCache() async {
