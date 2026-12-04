@@ -50,7 +50,7 @@ final class ScreenInfoHelperTests: XCTestCase {
         XCTAssertNotEqual(offMain?.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
     }
 
-    func testOffMainReadWithMainBlockedFallsBackToUnavailable() {
+    func testOffMainReadWithMainBlockedReturnsUnavailable() {
         ScreenInfoHelper.shared.resetForTesting()
         let done = DispatchSemaphore(value: 0)
         var offMain: CodableScreenInfo?
