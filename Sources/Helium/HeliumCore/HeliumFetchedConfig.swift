@@ -279,7 +279,8 @@ public class HeliumFetchedConfigManager {
                 await ApplePayHelper.shared.warmUp()
             }
             async let webApplePayReadiness: Void = WebApplePayAvailability.shared.prepareForRequest()
-            _ = await (storeCountryCode, applePay, webApplePayReadiness)
+            async let screenInfo: Void = ScreenInfoHelper.shared.refreshOnMain()
+            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo)
             
             let params: [String: Any] = [
                 "apiKey": apiKey,

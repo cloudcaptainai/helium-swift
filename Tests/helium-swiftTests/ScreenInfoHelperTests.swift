@@ -6,6 +6,7 @@ final class ScreenInfoHelperTests: XCTestCase {
     func testMainThreadReadMatchesUIScreen() {
         let info = ScreenInfoHelper.shared.current()
 
+        XCTAssertEqual(info.isDarkModeEnabled, UIScreen.main.traitCollection.userInterfaceStyle == .dark)
         XCTAssertEqual(info.scale, Int(UIScreen.main.scale))
         XCTAssertEqual(info.nativeScale, Float(UIScreen.main.nativeScale))
         XCTAssertEqual(info.boundsWidth, Int(min(UIScreen.main.bounds.width, UIScreen.main.bounds.height)))
@@ -32,6 +33,34 @@ final class ScreenInfoHelperTests: XCTestCase {
         XCTAssertEqual(offMain?.boundsWidth, expected.boundsWidth)
         XCTAssertEqual(offMain?.boundsHeight, expected.boundsHeight)
         XCTAssertTrue((0...1).contains(offMain?.brightness ?? -1))
+    }
+
+    func testOffMainReadBeforeAnyMainReadReturnsUnavailable() {
+        ScreenInfoHelper.shared.resetForTesting()
+        let done = expectation(description: "off-main read before warm-up")
+        var offMain: CodableScreenInfo?
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            offMain = ScreenInfoHelper.shared.current()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(offMain?.scale, CodableScreenInfo.unavailable.scale)
+        XCTAssertEqual(offMain?.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
+    }
+
+    func testRefreshOnMainFromBackgroundTaskPopulatesCache() async {
+        ScreenInfoHelper.shared.resetForTesting()
+
+        let info = await Task.detached(priority: .utility) {
+            await ScreenInfoHelper.shared.refreshOnMain()
+            XCTAssertFalse(Thread.isMainThread)
+            return ScreenInfoHelper.shared.current()
+        }.value
+
+        XCTAssertNotEqual(info.scale, CodableScreenInfo.unavailable.scale)
+        XCTAssertNotEqual(info.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
     }
 
     func testUserContextCreateOffMainUsesCachedScreenInfo() {

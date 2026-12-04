@@ -60,6 +60,14 @@ class ScreenInfoHelper {
         }
     }
 
+    func refreshOnMain() async {
+        await MainActor.run { cached = Self.readFromMainThread() }
+    }
+
+    func resetForTesting() {
+        cached = nil
+    }
+
     // UIScreen is main-thread-only UIKit API, so off-main callers get the last main-thread snapshot rather than a sync hop that could deadlock.
     func current() -> CodableScreenInfo {
         if Thread.isMainThread {
@@ -87,7 +95,7 @@ class ScreenInfoHelper {
                 screen.bounds.height.toInt() ?? -1,
             ),
             scale: Int(screen.scale),
-            isDarkModeEnabled: UITraitCollection.current.userInterfaceStyle == .dark
+            isDarkModeEnabled: screen.traitCollection.userInterfaceStyle == .dark
         )
     }
 }
