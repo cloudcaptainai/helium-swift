@@ -27,8 +27,8 @@ Release Overview:
 Push new version (BuildConstants.swift) to main →
 Release CI - Trigger Tests workflow → 
 Tests run in helium-demo → Tests passed →
-Create Release workflow →
-Create CocoaPod workflow
+Podspec lint passed →
+Create Release workflow
 ```
 
 Full outline:
@@ -57,9 +57,12 @@ You can also create a release manually:
    - Commit SHA
    - Whether it's a pre-release (optional)
 
-### 3. Create CocoaPod
-Once a release is created:
-- The CocoaPod is automatically linted and published to the CocoaPods trunk
+### 3. CocoaPods
+CocoaPods trunk is read-only since December 2, 2026, so no new versions are published there. `Helium.podspec` is kept so CocoaPods users can point at a release tag:
 
-You can also manually trigger the CocoaPod creation via the "Create CocoaPod" workflow.
+```ruby
+pod 'Helium', :git => 'https://github.com/cloudcaptainai/helium-swift.git', :tag => '4.16.0'
+```
+
+The release workflow runs `pod lib lint --subspec=Core` before creating the release to keep the podspec valid. The `RevenueCat` subspec is not linted because the RevenueCat pod declares iOS 13.0, which Xcode 27 rejects.
 
