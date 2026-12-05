@@ -151,11 +151,17 @@ struct DynamicWebView: View {
        .edgesIgnoringSafeArea(.all)
        .sheet(isPresented: $showControlPanel) {
            if #available(iOS 16.0, *) {
-               HeliumControlPanelView(hostPresentationContext: paywallSession?.presentationContext)
+               HeliumControlPanelView(
+                   hostPresentationContext: paywallSession?.presentationContext,
+                   currentPaywall: paywallSession.map { DiagnosticPaywallSummary(session: $0) }
+               )
                    .presentationDetents([.large])
                    .presentationDragIndicator(.visible)
            } else {
-               HeliumControlPanelView(hostPresentationContext: paywallSession?.presentationContext)
+               HeliumControlPanelView(
+                   hostPresentationContext: paywallSession?.presentationContext,
+                   currentPaywall: paywallSession.map { DiagnosticPaywallSummary(session: $0) }
+               )
            }
        }
        .onAppear {

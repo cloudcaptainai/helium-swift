@@ -263,7 +263,23 @@ public class Helium {
     public func getDownloadStatus() -> HeliumFetchedConfigStatus {
         return HeliumFetchedConfigManager.shared.downloadStatus
     }
-    
+
+    /// Returns the identifiers that locate this user, session and configuration in Helium's
+    /// systems, together with app and SDK facts. Attach the fields to your own feedback payload,
+    /// or drop ``HeliumDiagnosticInfo/report`` into a support email, so Helium support can find
+    /// what happened on this device.
+    ///
+    /// Available on every build, and before `initialize`; config fields are then empty and
+    /// `configStatus` reports the config as not downloaded yet.
+    public func getDiagnosticInfo() -> HeliumDiagnosticInfo {
+        let info = HeliumDiagnosticInfo.live()
+        trackSdkApiCall(.getDiagnosticInfo, [
+            "hasUserId": info.userId != nil,
+            "configStatus": info.configStatus,
+        ])
+        return info
+    }
+
     /// Add a listener for all Helium events. Listeners are stored weakly, so if you create a listener inline it may not be retained.
     public func addHeliumEventListener(_ listener: HeliumEventListener) {
         trackSdkApiCall(.addHeliumEventListener)
