@@ -23,17 +23,33 @@ struct HeliumPaywallDiagnosticView: View {
 
     let onDismiss: () -> Void
 
+    /// Snapshot taken when the modal is built, so what the developer reads, copies row by row and
+    /// copies as the report are the same values.
+    var info: HeliumDiagnosticInfo = .live()
+
     @State private var doNotShowAgain: Bool = UserDefaults.standard.bool(forKey: HeliumDiagnosticGate.doNotShowAgainKey)
+    @State private var diagnosticInfoExpanded = false
+    @State private var copyToast: String? = nil
 
     private let styleMapper = DiagnosticCategoryStyleMapper()
     private let reportMapper = DiagnosticReportMapper()
+    private let rowsMapper = DiagnosticInfoRowsMapper()
 
     private var style: DiagnosticCategoryStyle {
         styleMapper.map(content.category)
     }
 
-    private var report: String {
-        reportMapper.map(content, trigger: triggerName, sdkVersion: BuildConstants.version)
+    var report: String {
+        reportMapper.map(content, trigger: triggerName, info: info)
+    }
+
+    /// Collapsed, the four values support asks for first; expanded, every group. Either way the
+    /// report carries everything.
+    func diagnosticInfoGroups(expanded: Bool) -> [DiagnosticInfoGroup] {
+        if expanded {
+            return rowsMapper.groups(info, paywall: nil)
+        }
+        return [DiagnosticInfoGroup(title: "Diagnostic info", rows: rowsMapper.summary(info))]
     }
 
     private var isForPreview: Bool {
@@ -53,6 +69,7 @@ struct HeliumPaywallDiagnosticView: View {
                     }
                     bodyText
                     usersCallout
+                    diagnosticInfoSection
                     primaryAction
                     secondaryAction
                     if !isForPreview {
@@ -65,6 +82,7 @@ struct HeliumPaywallDiagnosticView: View {
                 .padding(.bottom, 30)
             }
         }
+        .diagnosticCopyToast($copyToast)
     }
 
     // MARK: - Elements
@@ -193,6 +211,55 @@ struct HeliumPaywallDiagnosticView: View {
         }
     }
 
+    private var diagnosticInfoSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                diagnosticInfoExpanded.toggle()
+            } label: {
+                HStack {
+                    Text("DIAGNOSTIC INFO")
+                        .font(.caption2.weight(.bold))
+                        .kerning(0.8)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Image(systemName: diagnosticInfoExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Diagnostic info")
+            .accessibilityValue(diagnosticInfoExpanded ? "Expanded" : "Collapsed")
+
+            ForEach(diagnosticInfoGroups(expanded: diagnosticInfoExpanded)) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    if diagnosticInfoExpanded {
+                        Text(group.title.uppercased())
+                            .font(.caption2.weight(.semibold))
+                            .kerning(0.6)
+                            .foregroundColor(.secondary)
+                            .padding(.top, 6)
+                    }
+                    DiagnosticInfoRowsView(rows: group.rows) { row in
+                        copyToast = "Copied \(row.key)"
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(.secondarySystemBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color(.separator), lineWidth: 1)
+        )
+        .padding(.top, 20)
+    }
+
     @ViewBuilder
     private var primaryAction: some View {
         switch content.cta {
@@ -246,6 +313,7 @@ struct HeliumPaywallDiagnosticView: View {
 
     private func copyReport() {
         UIPasteboard.general.string = report
+        copyToast = "Diagnostic report copied"
     }
 
     private var doNotShowAgainToggle: some View {

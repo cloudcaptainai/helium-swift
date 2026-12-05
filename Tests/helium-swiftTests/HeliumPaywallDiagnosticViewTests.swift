@@ -17,8 +17,33 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
             content: mapper.mapUnavailable(reason, context: DiagnosticContext(trigger: trigger)),
             triggerName: trigger,
             fallbackShown: fallbackShown,
-            onDismiss: {}
+            onDismiss: {},
+            info: DiagnosticInfoFixture.full
         )
+    }
+
+    /// Collapsed by default so the reason, the remediation button and the copy button stay on one
+    /// screen; the four visible fields are the ones support asks for first.
+    func testDiagnosticInfoStartsCollapsedToTheSummary() {
+        let groups = modal(for: .triggerHasNoPaywall, fallbackShown: false).diagnosticInfoGroups(expanded: false)
+
+        XCTAssertEqual(groups.map(\.title), ["Diagnostic info"])
+        XCTAssertEqual(groups[0].rows.map(\.key), ["userId", "heliumPersistentId", "fetchedConfigId", "environment"])
+    }
+
+    func testExpandedDiagnosticInfoListsEveryGroupWithoutAPaywallBlock() {
+        let groups = modal(for: .triggerHasNoPaywall, fallbackShown: false).diagnosticInfoGroups(expanded: true)
+
+        XCTAssertEqual(groups.map(\.title), ["User", "Config", "App", "SDK"])
+    }
+
+    /// The report always carries everything, whatever the section shows.
+    func testReportCarriesTheIdentifiersWhileCollapsed() {
+        let report = modal(for: .triggerHasNoPaywall, fallbackShown: false).report
+
+        XCTAssertTrue(report.hasPrefix("Helium paywall diagnostic\ntrigger: onboarding_end\n"))
+        XCTAssertTrue(report.contains("\nheliumInitializeId: 51E0\n"))
+        XCTAssertTrue(report.hasSuffix("\ngeneratedAt: 2026-12-04T18:02:11Z"))
     }
 
     func testOutcomeIsStatedWhenNothingRendered() {

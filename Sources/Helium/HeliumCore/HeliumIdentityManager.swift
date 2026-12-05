@@ -331,6 +331,10 @@ public class HeliumSdkConfig {
     var heliumWrapperSdkVersion: String {
         return wrapperSdkVersion ?? BuildConstants.version
     }
+
+    var wrapperSdkName: String? { wrapperSdk }
+
+    var wrapperSdkVersionIfSet: String? { wrapperSdkVersion }
 }
 
 public final class ApplePayHelper: @unchecked Sendable {

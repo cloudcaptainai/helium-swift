@@ -15,6 +15,8 @@ struct HeliumControlPanelView: View {
     @State private var queuedLaunch: (() -> Void)? = nil
     private let previewSettings = HeliumPreviewConfigurationStore.shared
     var hostPresentationContext: PaywallPresentationContext? = nil
+    /// The paywall the panel was opened from, shown on the Diagnostic info screen.
+    var currentPaywall: DiagnosticPaywallSummary? = nil
 
     var body: some View {
         NavigationView {
@@ -27,6 +29,7 @@ struct HeliumControlPanelView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         descriptionHeader
+                        diagnosticInfoCard
                         fallbackPreviewCard
                         stateContent
                     }
@@ -65,6 +68,7 @@ struct HeliumControlPanelView: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
         .alert("Preview Could Not Open", isPresented: Binding(
             get: { paywallLoadError != nil },
             set: { if !$0 { paywallLoadError = nil } }
@@ -159,6 +163,38 @@ struct HeliumControlPanelView: View {
     /// app2web-capable paywall.
     private var hasApp2webPaywalls: Bool {
         state.loadedResponse?.paywalls.contains(where: { $0.isApp2webCapable }) ?? false
+    }
+
+    /// Snapshot taken when the panel opens, so the screen and the report it copies agree.
+    private var diagnosticInfoCard: some View {
+        NavigationLink {
+            HeliumDiagnosticInfoView(info: .live(), paywall: currentPaywall)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Diagnostic info")
+                        .font(.system(.headline, design: .rounded))
+                        .foregroundColor(.primary)
+                    Text("User, session and config ids for support")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 14)
+            .background(Color(UIColor { traitCollection in
+                traitCollection.userInterfaceStyle == .dark ? .systemGroupedBackground : .white
+            }))
+            .cornerRadius(12)
+        }
+        .buttonStyle(.plain)
+        .disabled(activity != .idle)
+        .opacity(activity == .idle ? 1.0 : 0.4)
     }
 
     @ViewBuilder
