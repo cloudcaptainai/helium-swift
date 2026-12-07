@@ -315,11 +315,11 @@ final class PaywallSkipTests: HeliumTestCase {
 
         injectConfig(try experimentConfig())
         Task { await source.release() }
-        waitForEventDispatch(timeout: 3) { reason != nil && root.presentedViewController == nil }
+        waitForEventDispatch(timeout: 3) { reason != nil }
         drainMainActor()
 
         XCTAssertEqual(reason, .targetingHoldout)
-        XCTAssertNil(root.presentedViewController)
+        XCTAssertFalse(Helium.shared.hidePaywall())
         let events = mockDelegate.receivedEvents
         XCTAssertEqual(events.filter { $0 is UserAllocatedEvent }.count, 1)
         XCTAssertEqual(events.compactMap { ($0 as? PaywallSkippedEvent)?.skipReason }, [.targetingHoldout])
