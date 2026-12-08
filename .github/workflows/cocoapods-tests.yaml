@@ -1,0 +1,57 @@
+name: CocoaPods Checks
+
+on:
+  pull_request:
+    paths:
+      - 'Helium.podspec'
+      - '.github/workflows/cocoapods-tests.yaml'
+      - '.github/workflows/release-tests.yaml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  LANG: en_US.UTF-8
+
+jobs:
+  podspec-lint:
+    runs-on: warp-macos-26-arm64-6x
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CocoaPods if missing
+        run: command -v pod >/dev/null || sudo gem install cocoapods
+      - name: Pod lib lint
+        run: pod lib lint --subspec=Core --allow-warnings
+
+  consumer-smoke:
+    if: github.event_name != 'pull_request'
+    runs-on: warp-macos-26-arm64-6x
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .github/cocoapods-smoke
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Xcode version
+        run: |
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          [[ "$version" == "Xcode 26."* || "$version" == "Xcode 26"$'\n'* ]]
+      - name: Install CocoaPods and XcodeGen if missing
+        run: |
+          command -v pod >/dev/null || sudo gem install cocoapods
+          command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Generate app and install Helium from Git
+        run: |
+          xcodegen generate
+          printf "platform :ios, '15.0'\ntarget 'HeliumConsumer' do\n  pod 'Helium', :git => 'https://github.com/cloudcaptainai/helium-swift.git', :commit => '%s'\nend\n" \
+            "$GITHUB_SHA" > Podfile
+          cat Podfile
+          pod install
+      - name: Build consumer for iOS Simulator
+        run: |
+          xcodebuild -workspace HeliumConsumer.xcworkspace -scheme HeliumConsumer \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build

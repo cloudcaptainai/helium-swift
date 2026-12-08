@@ -279,7 +279,8 @@ public class HeliumFetchedConfigManager {
                 await ApplePayHelper.shared.warmUp()
             }
             async let webApplePayReadiness: Void = WebApplePayAvailability.shared.prepareForRequest()
-            _ = await (storeCountryCode, applePay, webApplePayReadiness)
+            async let screenInfo: Void = ScreenInfoHelper.shared.warmUpIfNeeded()
+            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo)
             
             let params: [String: Any] = [
                 "apiKey": apiKey,
@@ -674,7 +675,7 @@ public class HeliumFetchedConfigManager {
                     bundleUrlToTriggersMap[bundleUrl] = []
                 }
                 bundleUrlToTriggersMap[bundleUrl]?.append(trigger)
-            } else {
+            } else if paywallInfo.shouldShow != false {
                 triggersWithNoBundle.append(trigger)
             }
         }
@@ -895,7 +896,9 @@ public class HeliumFetchedConfigManager {
         completion(.success(newConfig, metrics))
         guard updateDownloadState(.downloadSuccess, resetCountAtStart: resetCountAtStart) else { return }
         
-        let triggersMissingProducts = newConfig.getTriggersWithMissingProducts()
+        let triggersMissingProducts = newConfig.getTriggersWithMissingProducts().filter {
+            newConfig.triggerToPaywalls[$0]?.shouldShow != false
+        }
         if !triggersMissingProducts.isEmpty {
             HeliumLogger.log(.error, category: .config, "‼️⚠️‼️ Some triggers have missing iOS products ‼️⚠️‼️", metadata: ["triggers": triggersMissingProducts.joined(separator: ", ")])
         }
@@ -1390,6 +1393,7 @@ public class HeliumFetchedConfigManager {
         identity: PreviewPaywallIdentity?
     ) throws -> HeliumPaywallInfo {
         var previewPaywallInfo = donorPaywallInfo
+        previewPaywallInfo.shouldShow = true
 
         if let identity {
             previewPaywallInfo.paywallID = identity.paywallId ?? 0
@@ -1470,6 +1474,7 @@ public class HeliumFetchedConfigManager {
 
     private static func previewEntryJSON(clonedFrom sourceJSON: JSON, bundleUrl: String, shouldEnableScroll: Bool?, webSecondTryConfig: WebSecondTryConfig? = nil) -> JSON {
         var entryJSON = sourceJSON
+        entryJSON["shouldShow"] = JSON(true)
         entryJSON["resolvedConfig"]["baseStack"]["componentProps"]["bundleURL"] = JSON(bundleUrl)
         entryJSON["resolvedConfig"]["baseStack"]["componentProps"]["shouldEnableScroll"] = JSON(shouldEnableScroll ?? true)
         if let webSecondTryConfig, let data = try? JSONEncoder().encode(webSecondTryConfig), let value = try? JSON(data: data) {

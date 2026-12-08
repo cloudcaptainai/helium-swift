@@ -46,6 +46,7 @@ class HeliumViewController: UIViewController {
         fallbackReason != nil
     }
     private(set) var isLoading: Bool
+    var hasCommittedLoadingDecision = false
     private var contentView: AnyView
     private var hostingController: UIHostingController<AnyView>?
     let presentationState = HeliumPaywallPresentationState(viewType: .presented)

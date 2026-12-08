@@ -14,14 +14,7 @@ jobs:
   trigger-wrapper-updates:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Flutter SDK Update
-        uses: peter-evans/repository-dispatch@v3
-        with:
-          token: ${{ secrets.FLUTTER_PAT }}
-          repository: cloudcaptainai/helium_flutter
-          event-type: update-ios-dependency
-          client-payload: '{"version": "${{ github.event.release.tag_name || github.event.inputs.tag_name }}"}'
-
+      # Flutter's iOS bump still expects new Helium versions on CocoaPods trunk.
       - name: Trigger React Native SDK Update
         uses: peter-evans/repository-dispatch@v3
         with:

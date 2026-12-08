@@ -32,6 +32,17 @@ struct CodableScreenInfo: Codable {
     var boundsHeight: Int
     var scale: Int
     var isDarkModeEnabled: Bool
+
+    static let unavailable = CodableScreenInfo(
+        brightness: -1,
+        nativeBoundsWidth: -1,
+        nativeBoundsHeight: -1,
+        nativeScale: -1,
+        boundsWidth: -1,
+        boundsHeight: -1,
+        scale: -1,
+        isDarkModeEnabled: false
+    )
 }
 
 struct CodableApplicationInfo: Codable {
@@ -257,22 +268,7 @@ public struct CodableUserContext: Codable {
             storefrontCurrency: AppStoreCountryHelper.shared.getStorefrontCurrency()
         )
 
-        let screenInfo = CodableScreenInfo(
-            brightness: Float(UIScreen.main.brightness),
-            nativeBoundsWidth: UIScreen.main.nativeBounds.width.toInt() ?? -1,
-            nativeBoundsHeight: UIScreen.main.nativeBounds.height.toInt() ?? -1,
-            nativeScale: Float(UIScreen.main.nativeScale),
-            boundsWidth: min(
-                UIScreen.main.bounds.width.toInt() ?? -1,
-                UIScreen.main.bounds.height.toInt() ?? -1,
-            ),
-            boundsHeight: max(
-                UIScreen.main.bounds.width.toInt() ?? -1,
-                UIScreen.main.bounds.height.toInt() ?? -1,
-            ),
-            scale: Int(UIScreen.main.scale),
-            isDarkModeEnabled: UITraitCollection.current.userInterfaceStyle == .dark
-        )
+        let screenInfo = ScreenInfoHelper.shared.current()
         
         let applicationInfo = createApplicationInfo()
 
