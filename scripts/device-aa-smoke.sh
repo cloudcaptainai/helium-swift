@@ -58,6 +58,13 @@ fi
 
 RUN_ID="${AA_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 3)}"
 OUT="${OUT:-$ROOT/build/aa-smoke/$RUN_ID}"
+DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ')"
+if [[ "$DIRTY" != 0 && "$ALLOW_DIRTY" != 1 ]]; then
+  echo "preflight: working tree has $DIRTY uncommitted changes (use --allow-dirty)" >&2; exit 3
+fi
+if [[ -e "$OUT" && -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
+  echo "preflight: $OUT already has results; pass a new --out" >&2; exit 3
+fi
 mkdir -p "$OUT"
 RUN_ENV="$OUT/run.env"
 : > "$RUN_ENV"
@@ -73,9 +80,7 @@ record started_at "$(date -u +%FT%TZ)"
 # --- preflight -------------------------------------------------------------
 record xcode "$(xcodebuild -version | tr '\n' ' ')"
 record git_sha "$(git -C "$ROOT" rev-parse HEAD)"
-DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ')"
 record git_dirty "$DIRTY"
-if [[ "$DIRTY" != 0 && "$ALLOW_DIRTY" != 1 ]]; then fail "working tree has $DIRTY uncommitted changes (use --allow-dirty)"; fi
 record sdk_version "$(sed -n 's/.*version *= *"\(.*\)".*/\1/p' "$ROOT/Sources/Helium/HeliumCore/BuildConstants.swift" | head -1)"
 
 if [[ "$LANE" == live && -z "${HELIUM_API_KEY:-}" ]]; then fail "HELIUM_API_KEY (Testing Org) is required for the live lane"; fi
