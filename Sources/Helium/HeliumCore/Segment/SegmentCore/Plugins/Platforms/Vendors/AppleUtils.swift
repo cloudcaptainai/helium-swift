@@ -58,7 +58,11 @@ internal class iOSVendorSystem: VendorSystem {
     }
     
     override var screenSize: ScreenSize {
-        #if os(iOS) || os(tvOS)
+        #if os(iOS)
+        // Analytics instances are created off the main thread, and UIScreen is main-thread-only UIKit API.
+        let info = ScreenInfoHelper.shared.current()
+        return ScreenSize(width: Double(info.boundsWidth), height: Double(info.boundsHeight))
+        #elseif os(tvOS)
         let screenSize = UIScreen.main.bounds.size
         return ScreenSize(width: Double(screenSize.width), height: Double(screenSize.height))
         #elseif os(visionOS)

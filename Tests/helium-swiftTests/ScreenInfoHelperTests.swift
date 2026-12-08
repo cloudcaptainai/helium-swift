@@ -94,4 +94,21 @@ final class ScreenInfoHelperTests: XCTestCase {
         XCTAssertNotEqual(context?.screenInfo.boundsWidth, CodableScreenInfo.unavailable.boundsWidth)
         XCTAssertNotEqual(context?.screenInfo.scale, CodableScreenInfo.unavailable.scale)
     }
+
+    func testSegmentStaticContextOffMainUsesCachedScreenInfo() {
+        let expected = ScreenInfoHelper.shared.current()
+        let done = expectation(description: "off-main Segment context")
+        var screen: [String: Any]?
+
+        DispatchQueue.global(qos: .utility).async {
+            XCTAssertFalse(Thread.isMainThread)
+            screen = SegmentContext.staticContextData()["screen"] as? [String: Any]
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(screen?["width"] as? Double, Double(expected.boundsWidth))
+        XCTAssertEqual(screen?["height"] as? Double, Double(expected.boundsHeight))
+        XCTAssertNotEqual(screen?["width"] as? Double, Double(CodableScreenInfo.unavailable.boundsWidth))
+    }
 }
