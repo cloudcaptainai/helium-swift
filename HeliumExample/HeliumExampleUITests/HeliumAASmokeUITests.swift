@@ -362,9 +362,17 @@ final class HeliumAASmokeUITests: XCTestCase {
     }
 
     private func waitForOutcome(_ app: XCUIApplication, trigger: String, label: String) -> AALog {
-        waitForLog(app, label: label, description: "outcome for \(trigger)", timeout: configTimeout) {
+        let log = waitForLog(app, label: label, description: "outcome for \(trigger)", timeout: configTimeout) {
             $0.outcome(trigger: trigger) != nil
         }
+        guard case .notShown = log.outcome(trigger: trigger) else { return log }
+        // The skip event reaches the listener asynchronously and can land after onPaywallNotShown.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let latest = readLog(app), latest.outcome(trigger: trigger) == .skipped { return latest }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return readLog(app) ?? log
     }
 
     private func readLog(_ app: XCUIApplication) -> AALog? {
