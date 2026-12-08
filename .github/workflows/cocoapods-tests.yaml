@@ -27,19 +27,28 @@ jobs:
         run: pod lib lint --subspec=Core --allow-warnings
 
   consumer-smoke:
-    name: Consumer smoke (${{ matrix.pod }})
-    runs-on: warp-macos-26-arm64-6x
+    name: Consumer smoke (${{ matrix.pod }}, ${{ github.event_name == 'pull_request' && matrix.tag || 'release commit' }}, Xcode ${{ matrix.xcode }})
+    runs-on: ${{ matrix.xcode == 27 && 'xcode-27' || 'warp-macos-26-arm64-6x' }}
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.pod == 'Helium/RevenueCat' }}
+    continue-on-error: ${{ matrix.pod == 'Helium/RevenueCat' || matrix.tag == '3.1.6' }}
     strategy:
       fail-fast: false
       matrix:
         pod: [Helium, Helium/RevenueCat]
+        xcode: ${{ fromJSON(github.event_name == 'pull_request' && '[26,27]' || '[26]') }}
+        tag: ${{ fromJSON(github.event_name == 'pull_request' && '["4.16.0","3.1.6"]' || '[""]') }}
     defaults:
       run:
         working-directory: .github/cocoapods-smoke
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode version
+        env:
+          XCODE_MAJOR: ${{ matrix.xcode }}
+        run: |
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          [[ "$version" == "Xcode $XCODE_MAJOR."* || "$version" == "Xcode $XCODE_MAJOR"$'\n'* ]]
       - name: Install CocoaPods and XcodeGen if missing
         run: |
           command -v pod >/dev/null || sudo gem install cocoapods
@@ -47,11 +56,12 @@ jobs:
       - name: Generate app and install Helium from Git
         env:
           POD_NAME: ${{ matrix.pod }}
+          POD_TAG: ${{ matrix.tag }}
         run: |
           upstream=https://github.com/cloudcaptainai/helium-swift.git
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+          if [[ -n "$POD_TAG" ]]; then
             ref_type=tag
-            ref=4.16.0
+            ref="$POD_TAG"
           else
             ref_type=commit
             ref="$GITHUB_SHA"
