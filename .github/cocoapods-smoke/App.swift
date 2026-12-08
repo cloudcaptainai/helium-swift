@@ -5,7 +5,7 @@ import SwiftUI
 struct ConsumerApp: App {
     var body: some Scene {
         WindowGroup {
-            Text(BuildConstants.version)
+            Text(String(describing: Helium.self))
         }
     }
 }

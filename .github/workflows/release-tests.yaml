@@ -35,8 +35,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/cocoapods-tests.yaml
-    with:
-      release-version: ${{ needs.extract-version.outputs.version }}
 
   create-release:
     needs: [extract-version, run-tests, cocoapods]
