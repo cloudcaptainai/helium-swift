@@ -37,6 +37,10 @@ jobs:
         pod: [Helium, Helium/RevenueCat]
         xcode: ${{ fromJSON(github.event_name == 'pull_request' && '[26,27]' || '[26]') }}
         tag: ${{ fromJSON(github.event_name == 'pull_request' && '["4.16.0","3.1.6"]' || '[""]') }}
+        exclude:
+          # RevenueCat 5.0.0 targets iOS 13.0, which Xcode 27 does not support (see the iOS quickstart).
+          - pod: Helium/RevenueCat
+            xcode: 27
     defaults:
       run:
         working-directory: .github/cocoapods-smoke
