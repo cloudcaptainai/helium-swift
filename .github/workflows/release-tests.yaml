@@ -30,8 +30,14 @@ jobs:
       test_scope: full
     secrets: inherit
 
+  cocoapods:
+    needs: extract-version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cocoapods-tests.yaml
+
   create-release:
-    needs: [extract-version, run-tests]
+    needs: [extract-version, run-tests, cocoapods]
     uses: ./.github/workflows/create-release.yaml
     with:
       version: ${{ needs.extract-version.outputs.version }}
