@@ -68,7 +68,10 @@ def main():
     results_path = os.path.join(run, "test-results.json")
     if os.path.exists(results_path):
         with open(results_path) as f:
-            walk(json.load(f).get("testNodes"), tests)
+            try:
+                walk(json.load(f).get("testNodes"), tests)
+            except ValueError:
+                pass
 
     reconciliation = None
     reconciliation_path = os.path.join(run, "reconciliation", "reconciliation.json")
