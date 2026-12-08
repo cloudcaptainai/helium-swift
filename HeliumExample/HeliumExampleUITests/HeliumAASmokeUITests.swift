@@ -61,7 +61,7 @@ final class HeliumAASmokeUITests: XCTestCase {
     }
 
     private let triggers = Triggers()
-    private let lane = HeliumAASmokeUITests.env("AA_LANE", "live")
+    private let lane = HeliumAASmokeUITests.env("AA_LANE", "unset")
     private let runId = HeliumAASmokeUITests.env("AA_RUN_ID", "local")
     private let iterations = max(1, Int(HeliumAASmokeUITests.env("AA_ITERATIONS", "1")) ?? 1)
     private let secondTryButton = HeliumAASmokeUITests.env("AA_SECOND_TRY_BUTTON", "Second try")
@@ -69,6 +69,9 @@ final class HeliumAASmokeUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        guard !(ProcessInfo.processInfo.environment["AA_LANE"] ?? "").isEmpty else {
+            throw XCTSkip("A/A smoke cases run through scripts/device-aa-smoke.sh, which sets AA_LANE")
+        }
     }
 
     override func tearDownWithError() throws {
