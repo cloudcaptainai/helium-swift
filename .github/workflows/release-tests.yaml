@@ -30,21 +30,16 @@ jobs:
       test_scope: full
     secrets: inherit
 
-  podspec-lint:
+  cocoapods:
     needs: extract-version
-    runs-on: warp-macos-26-arm64-6x
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install CocoaPods if missing
-        run: command -v pod >/dev/null || sudo gem install cocoapods
-      - name: Pod lib lint
-        run: pod lib lint --subspec=Core --allow-warnings
-        env:
-          LANG: en_US.UTF-8
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cocoapods-tests.yaml
+    with:
+      release-version: ${{ needs.extract-version.outputs.version }}
 
   create-release:
-    needs: [extract-version, run-tests, podspec-lint]
+    needs: [extract-version, run-tests, cocoapods]
     uses: ./.github/workflows/create-release.yaml
     with:
       version: ${{ needs.extract-version.outputs.version }}

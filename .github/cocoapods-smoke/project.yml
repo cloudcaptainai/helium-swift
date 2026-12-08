@@ -1,0 +1,11 @@
+name: HeliumConsumer
+targets:
+  HeliumConsumer:
+    type: application
+    platform: iOS
+    deploymentTarget: '15.0'
+    sources: [App.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.helium.cocoapods-smoke
+      GENERATE_INFOPLIST_FILE: YES
+      SWIFT_VERSION: '5.0'

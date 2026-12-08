@@ -1,0 +1,76 @@
+name: CocoaPods Checks
+
+on:
+  pull_request:
+    paths:
+      - 'Helium.podspec'
+      - '.github/workflows/cocoapods-tests.yaml'
+      - '.github/workflows/release-tests.yaml'
+      - '.github/cocoapods-smoke/**'
+  workflow_call:
+    inputs:
+      release-version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  LANG: en_US.UTF-8
+
+jobs:
+  podspec-lint:
+    runs-on: warp-macos-26-arm64-6x
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CocoaPods if missing
+        run: command -v pod >/dev/null || sudo gem install cocoapods
+      - name: Pod lib lint
+        run: pod lib lint --subspec=Core --allow-warnings
+
+  consumer-smoke:
+    name: Consumer smoke (${{ matrix.pod }})
+    runs-on: warp-macos-26-arm64-6x
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.pod == 'Helium/RevenueCat' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pod: [Helium, Helium/RevenueCat]
+    defaults:
+      run:
+        working-directory: .github/cocoapods-smoke
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CocoaPods and XcodeGen if missing
+        run: |
+          command -v pod >/dev/null || sudo gem install cocoapods
+          command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Generate app and install Helium from Git
+        env:
+          POD_NAME: ${{ matrix.pod }}
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          upstream=https://github.com/cloudcaptainai/helium-swift.git
+          version=4.16.0
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            if git ls-remote --exit-code --refs "$upstream" "refs/tags/$RELEASE_VERSION"; then
+              version="$RELEASE_VERSION"
+            else
+              status=$?
+              if [[ "$status" -ne 2 ]]; then exit "$status"; fi
+              echo "Release tag $RELEASE_VERSION does not exist yet; testing published tag $version."
+            fi
+          fi
+          xcodegen generate
+          printf "platform :ios, '15.0'\ntarget 'HeliumConsumer' do\n  pod '%s', :git => '%s', :tag => '%s'\nend\n" \
+            "$POD_NAME" "$upstream" "$version" > Podfile
+          cat Podfile
+          pod install
+      - name: Build consumer for iOS Simulator
+        run: |
+          xcodebuild -workspace HeliumConsumer.xcworkspace -scheme HeliumConsumer \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
