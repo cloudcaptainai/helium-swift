@@ -291,6 +291,14 @@ class HeliumAnalyticsManager {
 
     // MARK: - Testing
 
+    #if DEBUG
+    func drainInitializationQueueForTesting() async {
+        await withCheckedContinuation { continuation in
+            initQueue.async { continuation.resume() }
+        }
+    }
+    #endif
+
     /// Disables all analytics operations. Accessible via @testable import for unit tests.
     func disableAnalyticsForTesting() {
         analyticsDisabledForTesting = true

@@ -3,7 +3,7 @@ import XCTest
 
 final class InitializationIdentifyTests: XCTestCase {
     @MainActor
-    func testColdInitializeIdentifyUsesUnavailableScreenInfoWhileMainThreadIsBusy() throws {
+    func testColdInitializeIdentifyUsesUnavailableScreenInfoWhileMainThreadIsBusy() async throws {
         let analytics = Analytics(configuration: SegmentConfiguration(writeKey: UUID().uuidString)
             .trackApplicationLifecycleEvents(false)
             .autoAddSegmentDestination(false)
@@ -24,7 +24,8 @@ final class InitializationIdentifyTests: XCTestCase {
         defer { ScreenInfoHelper.shared.warmUp() }
 
         manager.logInitializeEvent()
-        let result = withExtendedLifetime(manager) { identified.wait(timeout: .now() + 5) }
+        let result = identified.wait(timeout: .now() + 5)
+        await manager.drainInitializationQueueForTesting()
         guard result == .success else {
             XCTFail("Initialization identify did not complete while the main thread was busy")
             return
