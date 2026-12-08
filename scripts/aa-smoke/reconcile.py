@@ -32,12 +32,12 @@ def load_device_logs(events_dir):
         if not user_id:
             continue
         counts = {name: 0 for name in RECONCILED}
-        no_paywall = False
+        no_paywall = any(probe.get("a") == "noPaywall" for probe in (log.get("probe") or {}).values())
         for event in log.get("events", []):
             name = event.get("e")
             if name in counts:
                 counts[name] += 1
-            if name == "userAllocated" and event.get("a") == "noPaywall":
+            if name == "paywallSkipped" or event.get("a") == "noPaywall":
                 no_paywall = True
         users[user_id] = {"case": log.get("case"), "file": os.path.basename(path), "device": counts,
                           "noPaywall": no_paywall}
