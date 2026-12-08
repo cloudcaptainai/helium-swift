@@ -64,6 +64,8 @@ def clickhouse_query(sql):
     url = os.environ.get("CLICKHOUSE_URL")
     if not url:
         raise SystemExit("CLICKHOUSE_URL (https://host:8443) plus CLICKHOUSE_USER / CLICKHOUSE_PASSWORD are required for the live lane")
+    if not url.lower().startswith("https://"):
+        raise SystemExit("CLICKHOUSE_URL must use https:// so credentials are not sent in clear text")
     query = urllib.parse.urlencode({"readonly": "1", "default_format": "JSONEachRow"})
     request = urllib.request.Request(url.rstrip("/") + "/?" + query, data=sql.encode(), method="POST")
     user = os.environ.get("CLICKHOUSE_USER", "default")
