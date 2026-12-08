@@ -21,6 +21,7 @@ class HeliumAnalyticsManager {
 
     private let queue = DispatchQueue(label: "com.helium.analyticsManager")
     private let initQueue = DispatchQueue(label: "com.helium.analyticsManager.init")
+    private let makeInitializationAnalytics: (SegmentConfiguration) -> Analytics
     private var analytics: Analytics?
     private var initAnalytics: Analytics?
     private var currentWriteKey: String?
@@ -29,7 +30,8 @@ class HeliumAnalyticsManager {
     /// When true, all analytics operations are no-ops. Accessible via @testable import.
     private(set) var analyticsDisabledForTesting: Bool = false
     
-    private init() {
+    init(makeInitializationAnalytics: @escaping (SegmentConfiguration) -> Analytics = Analytics.getOrCreateAnalytics) {
+        self.makeInitializationAnalytics = makeInitializationAnalytics
         // Flush when will resign active for more frequent event dispatch and better chance of success during app force-close.
         // Note that this will also fire for things like checking notification drawer and phone call, but that's probably fine
         // and perhaps preferred.
@@ -88,7 +90,7 @@ class HeliumAnalyticsManager {
             if initAnalytics == nil {
                 HeliumLogger.log(.debug, category: .events, "Setting up initializeCalled analytics instance")
                 let configuration = createConfiguration(writeKey: initializationWriteKey, endpoint: initializationEndpoint)
-                let newInitAnalytics = Analytics.getOrCreateAnalytics(configuration: configuration)
+                let newInitAnalytics = makeInitializationAnalytics(configuration)
                 initAnalytics = newInitAnalytics
                 performIdentify(on: newInitAnalytics)
             }
