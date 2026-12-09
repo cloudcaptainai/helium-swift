@@ -41,6 +41,7 @@ struct HeliumPaywallDiagnosticView: View {
 
     private let styleMapper = DiagnosticCategoryStyleMapper()
     private let reportMapper = DiagnosticReportMapper()
+    private let promptMapper = DiagnosticPromptMapper()
     private let rowsMapper = DiagnosticInfoRowsMapper()
 
     private var style: DiagnosticCategoryStyle {
@@ -52,6 +53,10 @@ struct HeliumPaywallDiagnosticView: View {
             return reportMapper.map(content, trigger: triggerName, info: info)
         }
         return reportMapper.map(content, trigger: triggerName, sdkVersion: info.sdkVersion)
+    }
+
+    var aiPrompt: String {
+        promptMapper.map(report: report, paywallShown: false)
     }
 
     /// Collapsed, the four values support asks for first; expanded, every group. Either way the
@@ -86,6 +91,7 @@ struct HeliumPaywallDiagnosticView: View {
                     }
                     primaryAction
                     secondaryAction
+                    copyPromptAction
                     if !isForPreview {
                         doNotShowAgainToggle
                     }
@@ -334,6 +340,28 @@ struct HeliumPaywallDiagnosticView: View {
         }
     }
 
+    private var copyPromptAction: some View {
+        Button(action: copyPromptForAI) {
+            Group {
+                if copied?.target == .prompt {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                        Text("Copied")
+                    }
+                    .foregroundColor(.green)
+                } else {
+                    Text("Copy prompt for AI")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .padding(.top, 4)
+    }
+
     private func filledCtaButton(
         _ label: String,
         systemImage: String? = nil,
@@ -358,6 +386,14 @@ struct HeliumPaywallDiagnosticView: View {
     private func copyReport() {
         UIPasteboard.general.string = report
         copied = DiagnosticCopyConfirmation(.report)
+    }
+
+    private func copyPromptForAI() {
+        UIPasteboard.general.string = aiPrompt
+        copied = DiagnosticCopyConfirmation(.prompt)
+        trackSdkApiCall(.copyDiagnosticPrompt, [
+            "surface": "paywall_not_shown",
+        ])
     }
 
     private var doNotShowAgainToggle: some View {

@@ -70,6 +70,18 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         XCTAssertFalse(previewModal.report.contains("organizationId:"))
     }
 
+    func testAiPromptWrapsTheSurfaceReport() {
+        let modalView = modal(for: .triggerHasNoPaywall, fallbackShown: false)
+        XCTAssertTrue(modalView.aiPrompt.hasPrefix("A Helium paywall was not shown in my app;"))
+        XCTAssertTrue(modalView.aiPrompt.contains("```\n\(modalView.report)\n```"))
+
+        let infoView = HeliumDiagnosticInfoView(
+            info: DiagnosticInfoFixture.full,
+            paywall: DiagnosticInfoFixture.paywall
+        )
+        XCTAssertTrue(infoView.aiPrompt.hasPrefix("A Helium paywall was shown in my app;"))
+        XCTAssertTrue(infoView.aiPrompt.contains("```\n\(infoView.report)\n```"))
+    }
     func testOutcomeIsStatedWhenNothingRendered() {
         XCTAssertEqual(
             modal(for: .forceShowFallback, fallbackShown: false).usersWillSeeText,
