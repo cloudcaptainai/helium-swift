@@ -251,6 +251,27 @@ final class WebApplePayProbeTests: XCTestCase {
         XCTAssertNil(ApplePayHelper.shared.canMakePaymentsIfLoaded())
     }
 
+    func testInFlightLoadDoesNotOverwriteTestAvailability() async {
+        let started = expectation(description: "Device availability load started")
+        let release = DispatchSemaphore(value: 0)
+        ApplePayHelper.shared.setCanMakePaymentsForTesting(nil)
+        ApplePayHelper.shared.loadOverrideForTesting = {
+            started.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 10), .success)
+            return (true, true, true)
+        }
+
+        let oldLoad = Task { await ApplePayHelper.shared.warmUp() }
+        await fulfillment(of: [started], timeout: 5)
+        ApplePayHelper.shared.setCanMakePaymentsForTesting(false)
+        release.signal()
+        await oldLoad.value
+
+        XCTAssertEqual(ApplePayHelper.shared.canMakePaymentsIfLoaded(), false)
+        XCTAssertFalse(ApplePayHelper.shared.hasApplePayCreditCard())
+        XCTAssertFalse(ApplePayHelper.shared.hasApplePayDebitCard())
+    }
+
     // MARK: - Probe origin
 
     func testProbeMeasuresTheOriginCheckoutIsServedFrom() {

@@ -383,6 +383,8 @@ public final class ApplePayHelper: @unchecked Sendable {
                 availability = Self.loadAvailability()
                 #endif
                 self._state.withValue { state in
+                    // Only a test reset replaces state.load while a check is in flight; skip publishing stale results.
+                    guard state.load === load else { return }
                     state.cachedCanMakePayments = availability.canMakePayments
                     state.cachedHasApplePayCreditCard = availability.credit
                     state.cachedHasApplePayDebitCard = availability.debit
@@ -417,6 +419,7 @@ public final class ApplePayHelper: @unchecked Sendable {
         state.cachedCanMakePayments
     }
     
+    #if DEBUG
     func setCanMakePaymentsForTesting(_ canMakePayments: Bool?) {
         _state.withValue { state in
             state = State()
@@ -425,6 +428,7 @@ public final class ApplePayHelper: @unchecked Sendable {
             state.cachedHasApplePayDebitCard = canMakePayments
         }
     }
+    #endif
 
     @HeliumAtomic private var isStripeApplePayAvailable: Bool = false
     public func setStripeApplePayAvailable(_ value: Bool) {
