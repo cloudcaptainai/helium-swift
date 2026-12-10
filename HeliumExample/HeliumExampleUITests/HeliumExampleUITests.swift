@@ -147,8 +147,8 @@ final class HeliumExampleUITests: XCTestCase {
 
         expandedOnlyRow.tap()
 
-        let copiedToast = app.staticTexts["Copied heliumInitializeId"].firstMatch
-        XCTAssert(copiedToast.waitForExistence(timeout: 5), "Copy feedback toast did not appear")
+        let copiedRow = app.buttons["heliumInitializeId, Copied"].firstMatch
+        XCTAssert(copiedRow.waitForExistence(timeout: 5), "Inline copied indicator did not appear in the tapped row")
     }
 
 }

@@ -7,9 +7,10 @@ import SwiftUI
 import UIKit
 
 /// A card of `key  value` rows. Tapping a row copies its value and reports the key back, so the
-/// host can confirm the copy; a row without a value is inert.
+/// host can show an inline "Copied" confirmation in the tapped row; a row without a value is inert.
 struct DiagnosticInfoRowsView: View {
     let rows: [DiagnosticInfoRow]
+    var copiedRowId: String? = nil
     let onCopied: (DiagnosticInfoRow) -> Void
 
     var body: some View {
@@ -25,13 +26,22 @@ struct DiagnosticInfoRowsView: View {
 
     @ViewBuilder
     private func rowView(_ row: DiagnosticInfoRow) -> some View {
+        let isCopied = copiedRowId == row.id
         let content = HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(row.key)
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if let value = row.value, !value.isEmpty {
+            if isCopied {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                    Text("Copied")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundColor(.green)
+            } else if let value = row.value, !value.isEmpty {
                 Text(value)
                     .font(.caption.monospaced())
                     .foregroundColor(.primary)
@@ -54,7 +64,7 @@ struct DiagnosticInfoRowsView: View {
                 content
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(row.key), \(value)")
+            .accessibilityLabel("\(row.key), \(isCopied ? "Copied" : value)")
             .accessibilityHint("Copies the value")
         } else {
             content
@@ -63,53 +73,50 @@ struct DiagnosticInfoRowsView: View {
     }
 }
 
-/// One copy confirmation with a unique id so repeating the same copy still restarts the toast timer.
-struct DiagnosticCopyToastEvent: Equatable {
-    let id: UUID
-    let message: String
+/// Identifies which copyable field or action is currently showing its inline "Copied" confirmation.
+enum DiagnosticCopyTarget: Equatable {
+    case row(String)
+    case report
+    case prompt
+    case trigger
+    case url
+}
 
-    init(_ message: String, id: UUID = UUID()) {
+/// One inline copy confirmation with a unique id so repeating the same copy still restarts the
+/// timer.
+struct DiagnosticCopyConfirmation: Equatable {
+    let id: UUID
+    let target: DiagnosticCopyTarget
+
+    init(_ target: DiagnosticCopyTarget, id: UUID = UUID()) {
         self.id = id
-        self.message = message
+        self.target = target
     }
 }
 
-/// A transient confirmation pinned to the bottom of the screen. Replacing the event restarts the
-/// timer, so rapid or repeated taps read as one toast that keeps up.
-struct DiagnosticCopyToast: ViewModifier {
-    @Binding var event: DiagnosticCopyToastEvent?
+/// Auto-clears the active inline copy confirmation after a short interval, restarting the timer
+/// whenever a new confirmation arrives (even for the same target).
+struct DiagnosticCopyConfirmationReset: ViewModifier {
+    @Binding var confirmation: DiagnosticCopyConfirmation?
     @State private var hideTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
-        ZStack(alignment: .bottom) {
-            content
-            if let event {
-                Text(event.message)
-                    .font(.footnote.weight(.medium))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(Color.black.opacity(0.85)))
-                    .padding(.bottom, 24)
-                    .transition(.opacity)
-                    .accessibilityAddTraits(.updatesFrequently)
+        content
+            .animation(.easeInOut(duration: 0.2), value: confirmation)
+            .onChange(of: confirmation) { newValue in
+                hideTask?.cancel()
+                guard let newValue else { return }
+                hideTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard !Task.isCancelled, confirmation?.id == newValue.id else { return }
+                    confirmation = nil
+                }
             }
-        }
-        .animation(.easeInOut(duration: 0.2), value: event)
-        .onChange(of: event) { newValue in
-            hideTask?.cancel()
-            guard let newValue else { return }
-            hideTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard !Task.isCancelled, event?.id == newValue.id else { return }
-                event = nil
-            }
-        }
     }
 }
 
 extension View {
-    func diagnosticCopyToast(_ event: Binding<DiagnosticCopyToastEvent?>) -> some View {
-        modifier(DiagnosticCopyToast(event: event))
+    func diagnosticCopyConfirmation(_ confirmation: Binding<DiagnosticCopyConfirmation?>) -> some View {
+        modifier(DiagnosticCopyConfirmationReset(confirmation: confirmation))
     }
 }

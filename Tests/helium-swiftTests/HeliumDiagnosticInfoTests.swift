@@ -94,12 +94,12 @@ final class HeliumDiagnosticInfoTests: XCTestCase {
         XCTAssertEqual(recovered.paywallSessionId, session.sessionId)
     }
 
-    func testCopyToastEventsCarryDistinctIdsForRepeatedMessages() {
-        let first = DiagnosticCopyToastEvent("Copied userId")
-        let second = DiagnosticCopyToastEvent("Copied userId")
+    func testCopyConfirmationsCarryDistinctIdsForRepeatedTargets() {
+        let first = DiagnosticCopyConfirmation(.row("userId"))
+        let second = DiagnosticCopyConfirmation(.row("userId"))
 
         XCTAssertNotEqual(first, second)
-        XCTAssertEqual(first.message, second.message)
+        XCTAssertEqual(first.target, second.target)
     }
 }
 

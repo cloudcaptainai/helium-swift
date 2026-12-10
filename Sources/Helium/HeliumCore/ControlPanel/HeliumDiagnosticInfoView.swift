@@ -7,7 +7,14 @@ struct HeliumDiagnosticInfoView: View {
     let info: HeliumDiagnosticInfo
     let paywall: DiagnosticPaywallSummary?
 
-    @State private var toast: DiagnosticCopyToastEvent? = nil
+    @State private var copied: DiagnosticCopyConfirmation? = nil
+
+    private var copiedRowId: String? {
+        if case let .row(id) = copied?.target {
+            return id
+        }
+        return nil
+    }
 
     private let rowsMapper = DiagnosticInfoRowsMapper()
     private let reportMapper = DiagnosticReportMapper()
@@ -39,13 +46,22 @@ struct HeliumDiagnosticInfoView: View {
                     }
 
                     Button(action: copyReport) {
-                        Text("Copy Diagnostic Report")
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.blue)
-                            .foregroundColor(.white)
-                            .cornerRadius(12)
+                        Group {
+                            if copied?.target == .report {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark")
+                                    Text("Copied")
+                                }
+                            } else {
+                                Text("Copy Diagnostic Report")
+                            }
+                        }
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
                     }
                     .padding(.top, 4)
                 }
@@ -54,7 +70,7 @@ struct HeliumDiagnosticInfoView: View {
         }
         .navigationTitle("Diagnostic Info")
         .navigationBarTitleDisplayMode(.inline)
-        .diagnosticCopyToast($toast)
+        .diagnosticCopyConfirmation($copied)
     }
 
     private func groupCard(_ group: DiagnosticInfoGroup) -> some View {
@@ -63,8 +79,8 @@ struct HeliumDiagnosticInfoView: View {
                 .font(.caption2.weight(.bold))
                 .kerning(0.8)
                 .foregroundColor(.secondary)
-            DiagnosticInfoRowsView(rows: group.rows) { row in
-                toast = DiagnosticCopyToastEvent("Copied \(row.key)")
+            DiagnosticInfoRowsView(rows: group.rows, copiedRowId: copiedRowId) { row in
+                copied = DiagnosticCopyConfirmation(.row(row.id))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
@@ -77,6 +93,6 @@ struct HeliumDiagnosticInfoView: View {
 
     private func copyReport() {
         UIPasteboard.general.string = report
-        toast = DiagnosticCopyToastEvent("Diagnostic report copied")
+        copied = DiagnosticCopyConfirmation(.report)
     }
 }
