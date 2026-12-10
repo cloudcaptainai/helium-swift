@@ -44,7 +44,7 @@ public class HeliumIdentityManager {
     }
     private var customAppAccountToken: UUID? = nil
     // Used to connect RevenueCat purchase events
-    var revenueCatAppUserId: String? = nil
+    @HeliumAtomic var revenueCatAppUserId: String? = nil
     
     @HeliumAtomic private var _appTransactionID: String? = nil
     var appTransactionID: String? {
