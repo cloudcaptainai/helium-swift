@@ -21,9 +21,24 @@ final class DiagnosticPromptMapperTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            mapper.map(report: notShownReport, paywallShown: false),
+            mapper.map(report: notShownReport, surface: .paywallNotShown),
             """
             A Helium paywall was not shown in my app; explain why and what to change.
+
+            Use the Helium MCP tools and the Helium docs to inspect this diagnostic report:
+
+            ```
+            \(notShownReport)
+            ```
+
+            Tell me the next concrete step to take in the Helium dashboard or in my app.
+            """
+        )
+
+        XCTAssertEqual(
+            mapper.map(report: notShownReport, surface: .fallbackShown),
+            """
+            The requested Helium paywall was not shown in my app; a bundled fallback paywall was shown instead. Explain why and what to change.
 
             Use the Helium MCP tools and the Helium docs to inspect this diagnostic report:
 
@@ -41,7 +56,7 @@ final class DiagnosticPromptMapperTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            mapper.map(report: previewsReport, paywallShown: true),
+            mapper.map(report: previewsReport, surface: .paywallPreviews),
             """
             A Helium paywall was shown in my app; explain why it was shown and what to change.
 

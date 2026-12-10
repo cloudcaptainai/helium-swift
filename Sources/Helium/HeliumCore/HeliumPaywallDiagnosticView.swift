@@ -55,8 +55,15 @@ struct HeliumPaywallDiagnosticView: View {
         return reportMapper.map(content, trigger: triggerName, sdkVersion: info.sdkVersion)
     }
 
+    var promptSurface: DiagnosticPromptMapper.Surface {
+        if fallbackShown {
+            return isForPreview ? .paywallPreviews : .fallbackShown
+        }
+        return .paywallNotShown
+    }
+
     var aiPrompt: String {
-        promptMapper.map(report: report, paywallShown: false)
+        promptMapper.map(report: report, surface: promptSurface)
     }
 
     /// Collapsed, the four values support asks for first; expanded, every group. Either way the
@@ -392,7 +399,7 @@ struct HeliumPaywallDiagnosticView: View {
         UIPasteboard.general.string = aiPrompt
         copied = DiagnosticCopyConfirmation(.prompt)
         trackSdkApiCall(.copyDiagnosticPrompt, [
-            "surface": "paywall_not_shown",
+            "surface": promptSurface.rawValue,
         ])
     }
 

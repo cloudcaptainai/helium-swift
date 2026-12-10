@@ -29,7 +29,7 @@ struct HeliumDiagnosticInfoView: View {
     }
 
     var aiPrompt: String {
-        promptMapper.map(report: report, paywallShown: true)
+        promptMapper.map(report: report, surface: .paywallPreviews)
     }
 
     var body: some View {
@@ -126,7 +126,7 @@ struct HeliumDiagnosticInfoView: View {
         UIPasteboard.general.string = aiPrompt
         copied = DiagnosticCopyConfirmation(.prompt)
         trackSdkApiCall(.copyDiagnosticPrompt, [
-            "surface": "paywall_previews",
+            "surface": DiagnosticPromptMapper.Surface.paywallPreviews.rawValue,
         ])
     }
 }

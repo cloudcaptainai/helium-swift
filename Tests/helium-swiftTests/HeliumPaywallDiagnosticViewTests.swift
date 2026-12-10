@@ -12,10 +12,10 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
     private func modal(
         for reason: PaywallUnavailableReason,
         fallbackShown: Bool,
-        trigger: String? = nil,
+        triggerName: String? = nil,
         includesDiagnosticIdentifiers: Bool = true
     ) -> HeliumPaywallDiagnosticView {
-        let resolvedTrigger = trigger ?? self.trigger
+        let resolvedTrigger = triggerName ?? trigger
         return HeliumPaywallDiagnosticView(
             content: mapper.mapUnavailable(reason, context: DiagnosticContext(trigger: resolvedTrigger)),
             triggerName: resolvedTrigger,
@@ -54,7 +54,7 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         let previewModal = modal(
             for: .triggerHasNoPaywall,
             fallbackShown: false,
-            trigger: "helium_preview_trigger_demo",
+            triggerName: "helium_preview_trigger_demo",
             includesDiagnosticIdentifiers: false
         )
 
@@ -72,8 +72,26 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
 
     func testAiPromptWrapsTheSurfaceReport() {
         let modalView = modal(for: .triggerHasNoPaywall, fallbackShown: false)
+        XCTAssertEqual(modalView.promptSurface, .paywallNotShown)
         XCTAssertTrue(modalView.aiPrompt.hasPrefix("A Helium paywall was not shown in my app;"))
         XCTAssertTrue(modalView.aiPrompt.contains("```\n\(modalView.report)\n```"))
+
+        let fallbackModalView = modal(for: .forceShowFallback, fallbackShown: true)
+        XCTAssertEqual(fallbackModalView.promptSurface, .fallbackShown)
+        XCTAssertTrue(
+            fallbackModalView.aiPrompt.hasPrefix(
+                "The requested Helium paywall was not shown in my app; a bundled fallback paywall was shown instead. Explain why and what to change."
+            )
+        )
+        XCTAssertTrue(fallbackModalView.aiPrompt.contains("```\n\(fallbackModalView.report)\n```"))
+
+        let previewFallbackModalView = modal(
+            for: .forceShowFallback,
+            fallbackShown: true,
+            triggerName: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER
+        )
+        XCTAssertEqual(previewFallbackModalView.promptSurface, .paywallPreviews)
+        XCTAssertTrue(previewFallbackModalView.aiPrompt.hasPrefix("A Helium paywall was shown in my app;"))
 
         let infoView = HeliumDiagnosticInfoView(
             info: DiagnosticInfoFixture.full,

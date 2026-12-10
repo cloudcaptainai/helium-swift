@@ -12,10 +12,22 @@ import Foundation
 /// platforms.
 struct DiagnosticPromptMapper {
 
-    func map(report: String, paywallShown: Bool) -> String {
-        let opening = paywallShown
-            ? "A Helium paywall was shown in my app; explain why it was shown and what to change."
-            : "A Helium paywall was not shown in my app; explain why and what to change."
+    enum Surface: String {
+        case paywallNotShown = "paywall_not_shown"
+        case paywallPreviews = "paywall_previews"
+        case fallbackShown = "fallback_shown"
+    }
+
+    func map(report: String, surface: Surface) -> String {
+        let opening: String
+        switch surface {
+        case .paywallPreviews:
+            opening = "A Helium paywall was shown in my app; explain why it was shown and what to change."
+        case .paywallNotShown:
+            opening = "A Helium paywall was not shown in my app; explain why and what to change."
+        case .fallbackShown:
+            opening = "The requested Helium paywall was not shown in my app; a bundled fallback paywall was shown instead. Explain why and what to change."
+        }
 
         return """
         \(opening)
