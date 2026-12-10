@@ -383,6 +383,7 @@ public final class ApplePayHelper: @unchecked Sendable {
                 availability = Self.loadAvailability()
                 #endif
                 self._state.withValue { state in
+                    // Only a test reset replaces state.load while a check is in flight; skip publishing stale results.
                     guard state.load === load else { return }
                     state.cachedCanMakePayments = availability.canMakePayments
                     state.cachedHasApplePayCreditCard = availability.credit
