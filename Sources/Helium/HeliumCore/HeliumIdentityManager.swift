@@ -138,7 +138,7 @@ public class HeliumIdentityManager {
         customAppAccountToken = token
     }
     
-    func setRevenueCatAppUserId(_ rcAppUserId: String) {
+    func setRevenueCatAppUserId(_ rcAppUserId: String?) {
         revenueCatAppUserId = rcAppUserId
     }
     

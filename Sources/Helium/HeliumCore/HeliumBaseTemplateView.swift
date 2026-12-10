@@ -15,11 +15,12 @@ public struct DynamicBaseTemplateView: View {
     @StateObject private var actionsDelegateWrapper: ActionsDelegateWrapper
     let filePath: String
     let backupFilePath: String?
+    let backupPaywallName: String?
     var componentPropsJSON: JSON
     var triggerName: String?
     let fallbackReason: PaywallUnavailableReason?
     
-    init(paywallSession: PaywallSession, fallbackReason: PaywallUnavailableReason?, filePath: String, backupFilePath: String?, resolvedConfig: JSON?) throws {
+    init(paywallSession: PaywallSession, fallbackReason: PaywallUnavailableReason?, filePath: String, backupFilePath: String?, backupPaywallName: String? = nil, resolvedConfig: JSON?) throws {
         let trigger = paywallSession.trigger
         guard let paywallInfo = paywallSession.paywallInfoWithBackups else {
             throw TemplateError.missingRequiredFields("Missing paywallInfo")
@@ -30,6 +31,7 @@ public struct DynamicBaseTemplateView: View {
         
         self.filePath = filePath
         self.backupFilePath = backupFilePath
+        self.backupPaywallName = backupPaywallName
         
         let templateValues = resolvedConfig ?? JSON([:])
         
@@ -93,6 +95,7 @@ public struct DynamicBaseTemplateView: View {
         DynamicWebView(
             filePath: filePath,
             backupFilePath: backupFilePath,
+            backupPaywallName: backupPaywallName,
             json: componentPropsJSON,
             actionsDelegate: actionsDelegateWrapper,
             triggerName: triggerName

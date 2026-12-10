@@ -7,7 +7,7 @@ struct HeliumDiagnosticInfoView: View {
     let info: HeliumDiagnosticInfo
     let paywall: DiagnosticPaywallSummary?
 
-    @State private var toast: String? = nil
+    @State private var toast: DiagnosticCopyToastEvent? = nil
 
     private let rowsMapper = DiagnosticInfoRowsMapper()
     private let reportMapper = DiagnosticReportMapper()
@@ -64,7 +64,7 @@ struct HeliumDiagnosticInfoView: View {
                 .kerning(0.8)
                 .foregroundColor(.secondary)
             DiagnosticInfoRowsView(rows: group.rows) { row in
-                toast = "Copied \(row.key)"
+                toast = DiagnosticCopyToastEvent("Copied \(row.key)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
@@ -77,6 +77,6 @@ struct HeliumDiagnosticInfoView: View {
 
     private func copyReport() {
         UIPasteboard.general.string = report
-        toast = "Diagnostic report copied"
+        toast = DiagnosticCopyToastEvent("Diagnostic report copied")
     }
 }

@@ -63,17 +63,28 @@ struct DiagnosticInfoRowsView: View {
     }
 }
 
-/// A transient confirmation pinned to the bottom of the screen. Replacing the message restarts the
-/// timer, so rapid taps read as one toast that keeps up.
+/// One copy confirmation with a unique id so repeating the same copy still restarts the toast timer.
+struct DiagnosticCopyToastEvent: Equatable {
+    let id: UUID
+    let message: String
+
+    init(_ message: String, id: UUID = UUID()) {
+        self.id = id
+        self.message = message
+    }
+}
+
+/// A transient confirmation pinned to the bottom of the screen. Replacing the event restarts the
+/// timer, so rapid or repeated taps read as one toast that keeps up.
 struct DiagnosticCopyToast: ViewModifier {
-    @Binding var message: String?
+    @Binding var event: DiagnosticCopyToastEvent?
     @State private var hideTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
             content
-            if let message {
-                Text(message)
+            if let event {
+                Text(event.message)
                     .font(.footnote.weight(.medium))
                     .foregroundColor(.white)
                     .padding(.horizontal, 16)
@@ -84,21 +95,21 @@ struct DiagnosticCopyToast: ViewModifier {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: message)
-        .onChange(of: message) { newValue in
+        .animation(.easeInOut(duration: 0.2), value: event)
+        .onChange(of: event) { newValue in
             hideTask?.cancel()
-            guard newValue != nil else { return }
+            guard let newValue else { return }
             hideTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard !Task.isCancelled else { return }
-                message = nil
+                guard !Task.isCancelled, event?.id == newValue.id else { return }
+                event = nil
             }
         }
     }
 }
 
 extension View {
-    func diagnosticCopyToast(_ message: Binding<String?>) -> some View {
-        modifier(DiagnosticCopyToast(message: message))
+    func diagnosticCopyToast(_ event: Binding<DiagnosticCopyToastEvent?>) -> some View {
+        modifier(DiagnosticCopyToast(event: event))
     }
 }

@@ -63,6 +63,44 @@ final class HeliumDiagnosticInfoTests: XCTestCase {
         XCTAssertEqual(groups[3].rows.first { $0.key == "wrapperSdk" }?.value, nil)
         XCTAssertEqual(groups[2].rows.first { $0.key == "appVersion" }?.value, "1.0")
     }
+
+    func testClearingRevenueCatAppUserIdRemovesItFromDiagnosticInfo() {
+        let previous = Helium.identify.revenueCatAppUserId
+        defer { Helium.identify.revenueCatAppUserId = previous }
+
+        Helium.identify.revenueCatAppUserId = "rc_user_123"
+        XCTAssertEqual(Helium.shared.getDiagnosticInfo().revenueCatAppUserId, "rc_user_123")
+
+        Helium.identify.revenueCatAppUserId = nil
+        let info = Helium.shared.getDiagnosticInfo()
+        XCTAssertNil(info.revenueCatAppUserId)
+        XCTAssertTrue(info.report.contains("\nrevenueCatAppUserId:\n"))
+    }
+
+    func testDiagnosticPaywallSummaryUsesBackupNameAfterRenderRecovery() {
+        let session = makeTestSession(
+            trigger: "onboarding_complete",
+            paywallInfo: makeTestPaywallInfo(trigger: "onboarding_complete", paywallName: "Remote Paywall")
+        )
+
+        let original = DiagnosticPaywallSummary(session: session)
+        XCTAssertEqual(original.trigger, "onboarding_complete")
+        XCTAssertEqual(original.paywallName, "Remote Paywall")
+        XCTAssertEqual(original.paywallSessionId, session.sessionId)
+
+        let recovered = DiagnosticPaywallSummary(session: session, overridePaywallName: "Bundled Fallback")
+        XCTAssertEqual(recovered.trigger, "onboarding_complete")
+        XCTAssertEqual(recovered.paywallName, "Bundled Fallback")
+        XCTAssertEqual(recovered.paywallSessionId, session.sessionId)
+    }
+
+    func testCopyToastEventsCarryDistinctIdsForRepeatedMessages() {
+        let first = DiagnosticCopyToastEvent("Copied userId")
+        let second = DiagnosticCopyToastEvent("Copied userId")
+
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first.message, second.message)
+    }
 }
 
 enum DiagnosticInfoFixture {

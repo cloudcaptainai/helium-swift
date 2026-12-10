@@ -29,7 +29,7 @@ struct HeliumPaywallDiagnosticView: View {
 
     @State private var doNotShowAgain: Bool = UserDefaults.standard.bool(forKey: HeliumDiagnosticGate.doNotShowAgainKey)
     @State private var diagnosticInfoExpanded = false
-    @State private var copyToast: String? = nil
+    @State private var copyToast: DiagnosticCopyToastEvent? = nil
 
     private let styleMapper = DiagnosticCategoryStyleMapper()
     private let reportMapper = DiagnosticReportMapper()
@@ -242,7 +242,7 @@ struct HeliumPaywallDiagnosticView: View {
                             .padding(.top, 6)
                     }
                     DiagnosticInfoRowsView(rows: group.rows) { row in
-                        copyToast = "Copied \(row.key)"
+                        copyToast = DiagnosticCopyToastEvent("Copied \(row.key)")
                     }
                 }
             }
@@ -313,7 +313,7 @@ struct HeliumPaywallDiagnosticView: View {
 
     private func copyReport() {
         UIPasteboard.general.string = report
-        copyToast = "Diagnostic report copied"
+        copyToast = DiagnosticCopyToastEvent("Diagnostic report copied")
     }
 
     private var doNotShowAgainToggle: some View {

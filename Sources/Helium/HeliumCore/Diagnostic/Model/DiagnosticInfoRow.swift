@@ -28,10 +28,10 @@ struct DiagnosticPaywallSummary: Equatable {
 }
 
 extension DiagnosticPaywallSummary {
-    init(session: PaywallSession) {
+    init(session: PaywallSession, overridePaywallName: String? = nil) {
         self.init(
             trigger: session.trigger,
-            paywallName: session.paywallInfoWithBackups?.paywallTemplateName,
+            paywallName: overridePaywallName ?? session.paywallInfoWithBackups?.paywallTemplateName,
             paywallSessionId: session.sessionId
         )
     }

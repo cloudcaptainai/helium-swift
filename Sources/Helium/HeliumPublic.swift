@@ -269,6 +269,10 @@ public class Helium {
     /// or drop ``HeliumDiagnosticInfo/report`` into a support email, so Helium support can find
     /// what happened on this device.
     ///
+    /// The returned snapshot and its `report` string contain account and payment-provider
+    /// identifiers (`userId`, `appAccountToken`, `revenueCatAppUserId`, `stripeCustomerId`,
+    /// `paddleCustomerId`, `organizationId`); only share them in private support channels.
+    ///
     /// Available on every build, and before `initialize`; config fields are then empty and
     /// `configStatus` reports the config as not downloaded yet.
     public func getDiagnosticInfo() -> HeliumDiagnosticInfo {
@@ -721,9 +725,7 @@ public class HeliumIdentify {
         }
         set {
             trackSdkApiCall(.identitySetRevenueCatAppUserId, ["hasValue": newValue != nil])
-            if let newValue {
-                HeliumIdentityManager.shared.setRevenueCatAppUserId(newValue)
-            }
+            HeliumIdentityManager.shared.setRevenueCatAppUserId(newValue)
         }
     }
     

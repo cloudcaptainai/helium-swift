@@ -45,7 +45,7 @@ extension HeliumDiagnosticInfo {
 
     static func live(now: Date = Date()) -> HeliumDiagnosticInfo {
         let identity = HeliumIdentityManager.shared
-        let config = HeliumFetchedConfigManager.shared
+        let configSnapshot = HeliumFetchedConfigManager.shared.diagnosticSnapshot()
         let sdkConfig = HeliumSdkConfig.shared
         let bundle = Bundle.main
         return HeliumDiagnosticInfo(
@@ -58,10 +58,10 @@ extension HeliumDiagnosticInfo {
             thirdPartyAnalyticsAnonymousId: identity.getThirdPartyAnalyticsAnonymousId(),
             stripeCustomerId: identity.getStripeCustomerId(),
             paddleCustomerId: identity.getPaddleCustomerId(),
-            organizationId: config.getOrganizationID(),
-            fetchedConfigId: config.getConfigId()?.uuidString,
-            configStatus: config.downloadStatus.rawValue,
-            configGeneratedAt: config.fetchedConfig?.generatedAt,
+            organizationId: configSnapshot.organizationId,
+            fetchedConfigId: configSnapshot.fetchedConfigId,
+            configStatus: configSnapshot.configStatus,
+            configGeneratedAt: configSnapshot.configGeneratedAt,
             sdk: sdkName,
             sdkVersion: BuildConstants.version,
             wrapperSdk: sdkConfig.wrapperSdkName,

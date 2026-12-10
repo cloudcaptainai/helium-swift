@@ -226,9 +226,32 @@ public class HeliumFetchedConfigManager {
 
     /// Inject config for testing purposes only. Accessible via @testable import.
     func injectConfigForTesting(_ config: HeliumFetchedConfig, json: JSON? = nil) {
-        self.fetchedConfig = config
-        self.fetchedConfigJSON = json
-        self._downloadStatus = .downloadSuccess
+        _fetchLifecycle.withValue { _ in
+            self.fetchedConfig = config
+            self.fetchedConfigJSON = json
+            self._downloadStatus = .downloadSuccess
+        }
+    }
+
+    struct DiagnosticConfigSnapshot {
+        let organizationId: String?
+        let fetchedConfigId: String?
+        let configStatus: String
+        let configGeneratedAt: String?
+    }
+
+    /// Captures config fields and download status together under the fetch lifecycle lock so a
+    /// concurrent fetch commit or reset cannot mix fields across two states.
+    func diagnosticSnapshot() -> DiagnosticConfigSnapshot {
+        _fetchLifecycle.withValue { _ in
+            let config = self.fetchedConfig
+            return DiagnosticConfigSnapshot(
+                organizationId: config?.organizationID,
+                fetchedConfigId: config?.fetchedConfigID.uuidString,
+                configStatus: self._downloadStatus.rawValue,
+                configGeneratedAt: config?.generatedAt
+            )
+        }
     }
 
     private init() {}
