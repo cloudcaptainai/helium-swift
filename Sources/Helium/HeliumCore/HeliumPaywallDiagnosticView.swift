@@ -26,6 +26,7 @@ struct HeliumPaywallDiagnosticView: View {
     /// Snapshot taken when the modal is built, so what the developer reads, copies row by row and
     /// copies as the report are the same values.
     var info: HeliumDiagnosticInfo = .live()
+    var includesDiagnosticIdentifiers: Bool = HeliumDiagnosticGate.allowsDiagnosticIdentifiers()
 
     @State private var doNotShowAgain: Bool = UserDefaults.standard.bool(forKey: HeliumDiagnosticGate.doNotShowAgainKey)
     @State private var diagnosticInfoExpanded = false
@@ -47,12 +48,16 @@ struct HeliumPaywallDiagnosticView: View {
     }
 
     var report: String {
-        reportMapper.map(content, trigger: triggerName, info: info)
+        if includesDiagnosticIdentifiers {
+            return reportMapper.map(content, trigger: triggerName, info: info)
+        }
+        return reportMapper.map(content, trigger: triggerName, sdkVersion: info.sdkVersion)
     }
 
     /// Collapsed, the four values support asks for first; expanded, every group. Either way the
-    /// report carries everything.
+    /// report carries everything when diagnostic identifiers are allowed on this build.
     func diagnosticInfoGroups(expanded: Bool) -> [DiagnosticInfoGroup] {
+        guard includesDiagnosticIdentifiers else { return [] }
         if expanded {
             return rowsMapper.groups(info, paywall: nil)
         }
@@ -76,7 +81,9 @@ struct HeliumPaywallDiagnosticView: View {
                     }
                     bodyText
                     usersCallout
-                    diagnosticInfoSection
+                    if includesDiagnosticIdentifiers {
+                        diagnosticInfoSection
+                    }
                     primaryAction
                     secondaryAction
                     if !isForPreview {
