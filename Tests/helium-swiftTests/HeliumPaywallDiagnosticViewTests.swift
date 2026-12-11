@@ -100,6 +100,39 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         XCTAssertTrue(infoView.aiPrompt.hasPrefix("A Helium paywall was shown in my app;"))
         XCTAssertTrue(infoView.aiPrompt.contains("```\n\(infoView.report)\n```"))
     }
+
+    func testCopyPromptActionWritesPromptTracksSurfaceAndConfirms() {
+        var copiedStrings: [String] = []
+        var trackedSurfaces: [DiagnosticPromptMapper.Surface] = []
+        let action = DiagnosticPromptCopyAction(
+            writeToPasteboard: { copiedStrings.append($0) },
+            trackCopy: { trackedSurfaces.append($0) }
+        )
+
+        let modalView = modal(for: .triggerHasNoPaywall, fallbackShown: false)
+        let first = action.copy(prompt: modalView.aiPrompt, surface: modalView.promptSurface)
+        let second = action.copy(prompt: modalView.aiPrompt, surface: modalView.promptSurface)
+
+        let fallbackModalView = modal(for: .forceShowFallback, fallbackShown: true)
+        _ = action.copy(prompt: fallbackModalView.aiPrompt, surface: fallbackModalView.promptSurface)
+
+        let infoView = HeliumDiagnosticInfoView(
+            info: DiagnosticInfoFixture.full,
+            paywall: DiagnosticInfoFixture.paywall
+        )
+        _ = action.copy(prompt: infoView.aiPrompt, surface: .paywallPreviews)
+
+        XCTAssertEqual(copiedStrings, [modalView.aiPrompt, modalView.aiPrompt, fallbackModalView.aiPrompt, infoView.aiPrompt])
+        XCTAssertEqual(trackedSurfaces, [.paywallNotShown, .paywallNotShown, .fallbackShown, .paywallPreviews])
+        XCTAssertEqual(first.target, .prompt)
+        XCTAssertEqual(second.target, .prompt)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(
+            DiagnosticPromptCopyAction.sharingNotice,
+            "Contains account and payment IDs. Share only in private channels."
+        )
+    }
+
     func testOutcomeIsStatedWhenNothingRendered() {
         XCTAssertEqual(
             modal(for: .forceShowFallback, fallbackShown: false).usersWillSeeText,

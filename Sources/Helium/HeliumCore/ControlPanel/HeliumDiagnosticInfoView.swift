@@ -70,24 +70,11 @@ struct HeliumDiagnosticInfoView: View {
                             .cornerRadius(12)
                         }
 
-                        Button(action: copyPromptForAI) {
-                            Group {
-                                if copied?.target == .prompt {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "checkmark")
-                                        Text("Copied")
-                                    }
-                                    .foregroundColor(.green)
-                                } else {
-                                    Text("Copy prompt for AI")
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
-                        }
+                        DiagnosticPromptCopyButton(
+                            prompt: aiPrompt,
+                            surface: .paywallPreviews,
+                            copied: $copied
+                        )
                     }
                     .padding(.top, 4)
                 }
@@ -120,13 +107,5 @@ struct HeliumDiagnosticInfoView: View {
     private func copyReport() {
         UIPasteboard.general.string = report
         copied = DiagnosticCopyConfirmation(.report)
-    }
-
-    private func copyPromptForAI() {
-        UIPasteboard.general.string = aiPrompt
-        copied = DiagnosticCopyConfirmation(.prompt)
-        trackSdkApiCall(.copyDiagnosticPrompt, [
-            "surface": DiagnosticPromptMapper.Surface.paywallPreviews.rawValue,
-        ])
     }
 }
