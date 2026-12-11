@@ -29,7 +29,7 @@ public class HeliumIdentityManager {
     private let heliumSessionId: String
     @HeliumAtomic private(set) var heliumInitializeId: String = ""
     @HeliumAtomic private var heliumUserTraits: HeliumUserTraits = HeliumUserTraits([:])
-    @HeliumAtomic private var persistentIdLock: Void = ()
+    private let persistentIdLock = NSLock()
     private(set) var isFirstHeliumSession: Bool = false
     
     // Used to connect StoreKit purchase events
@@ -120,14 +120,14 @@ public class HeliumIdentityManager {
     /// Creates or retrieves the Helium persistent ID
     /// - Returns: The Helium persistent ID
     public func getHeliumPersistentId() -> String {
-        _persistentIdLock.withValue { _ in
-            if let existingUserId = UserDefaults.standard.string(forKey: Self.heliumPersistentIdKey) {
-                return existingUserId
-            }
-            let newUserId = UUID().uuidString
-            UserDefaults.standard.setValue(newUserId, forKey: Self.heliumPersistentIdKey)
-            return newUserId
+        persistentIdLock.lock()
+        defer { persistentIdLock.unlock() }
+        if let existingUserId = UserDefaults.standard.string(forKey: Self.heliumPersistentIdKey) {
+            return existingUserId
         }
+        let newUserId = UUID().uuidString
+        UserDefaults.standard.setValue(newUserId, forKey: Self.heliumPersistentIdKey)
+        return newUserId
     }
 
     struct DiagnosticIdentitySnapshot {
