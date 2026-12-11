@@ -9,7 +9,12 @@ import UIKit
 /// Shared clipboard + telemetry wiring for copying an AI diagnostic prompt across both diagnostic
 /// surfaces.
 struct DiagnosticPromptCopyAction {
-    static let sharingNotice = "Contains account and payment IDs. Share only in private channels."
+    static let sharingNotice = "Contains account and payment IDs. Share only in private channels. Copied text is available on your other Apple devices."
+    static let universalClipboardNotice = "Copied text is available on your other Apple devices."
+
+    static func notice(includesIdentifiers: Bool) -> String {
+        includesIdentifiers ? sharingNotice : universalClipboardNotice
+    }
 
     let writeToPasteboard: (String) -> Void
     let trackCopy: (DiagnosticPromptMapper.Surface) -> Void
@@ -40,6 +45,7 @@ struct DiagnosticPromptCopyButton: View {
     let prompt: String
     let surface: DiagnosticPromptMapper.Surface
     @Binding var copied: DiagnosticCopyConfirmation?
+    var includesIdentifiers: Bool = true
     var copyAction: DiagnosticPromptCopyAction = DiagnosticPromptCopyAction()
 
     var body: some View {
@@ -65,7 +71,7 @@ struct DiagnosticPromptCopyButton: View {
                 .contentShape(Rectangle())
             }
 
-            Text(DiagnosticPromptCopyAction.sharingNotice)
+            Text(DiagnosticPromptCopyAction.notice(includesIdentifiers: includesIdentifiers))
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)

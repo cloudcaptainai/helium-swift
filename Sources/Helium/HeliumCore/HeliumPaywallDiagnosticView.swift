@@ -351,7 +351,8 @@ struct HeliumPaywallDiagnosticView: View {
         DiagnosticPromptCopyButton(
             prompt: aiPrompt,
             surface: promptSurface,
-            copied: $copied
+            copied: $copied,
+            includesIdentifiers: includesDiagnosticIdentifiers
         )
         .padding(.top, 4)
     }

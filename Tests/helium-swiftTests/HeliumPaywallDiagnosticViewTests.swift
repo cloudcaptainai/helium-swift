@@ -68,6 +68,12 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         XCTAssertFalse(previewModal.report.contains("paddleCustomerId:"))
         XCTAssertFalse(previewModal.report.contains("stripeCustomerId:"))
         XCTAssertFalse(previewModal.report.contains("organizationId:"))
+        XCTAssertTrue(previewModal.aiPrompt.contains(previewModal.content.title))
+        XCTAssertFalse(previewModal.aiPrompt.contains("userId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("heliumPersistentId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("paddleCustomerId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("stripeCustomerId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("organizationId:"))
     }
 
     func testAiPromptWrapsTheSurfaceReport() {
@@ -128,8 +134,12 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         XCTAssertEqual(second.target, .prompt)
         XCTAssertNotEqual(first.id, second.id)
         XCTAssertEqual(
-            DiagnosticPromptCopyAction.sharingNotice,
-            "Contains account and payment IDs. Share only in private channels."
+            DiagnosticPromptCopyAction.notice(includesIdentifiers: true),
+            "Contains account and payment IDs. Share only in private channels. Copied text is available on your other Apple devices."
+        )
+        XCTAssertEqual(
+            DiagnosticPromptCopyAction.notice(includesIdentifiers: false),
+            "Copied text is available on your other Apple devices."
         )
     }
 
