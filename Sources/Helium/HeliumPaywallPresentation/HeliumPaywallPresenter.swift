@@ -755,7 +755,9 @@ extension HeliumPaywallPresenter {
                     HeliumLogger.log(.warn, category: .ui, "No local bundle path for trigger", metadata: ["trigger": trigger])
                     return fallbackViewFor(trigger: trigger, paywallInfo: templatePaywallInfo, fallbackReason: .couldNotFindBundleUrl, presentationContext: presentationContext)
                 }
-                let backupFilePath = HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger)?.localBundlePath
+                let backupPaywallInfo = HeliumFallbackViewManager.shared.getFallbackInfo(trigger: trigger)
+                let backupFilePath = backupPaywallInfo?.localBundlePath
+                let backupPaywallName = backupPaywallInfo?.paywallTemplateName
                 
                 let paywallSession = PaywallSession(trigger: trigger, paywallInfo: templatePaywallInfo, fallbackType: .notFallback, presentationContext: presentationContext)
                 
@@ -764,6 +766,7 @@ extension HeliumPaywallPresenter {
                     fallbackReason: nil,
                     filePath: filePath,
                     backupFilePath: backupFilePath,
+                    backupPaywallName: backupPaywallName,
                     resolvedConfig: JSON(templatePaywallInfo.resolvedConfig.value)
                 ))
                 HeliumLogger.log(.debug, category: .ui, "Created paywall view for trigger", metadata: ["trigger": trigger])

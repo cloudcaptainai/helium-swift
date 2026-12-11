@@ -7,6 +7,7 @@ enum SdkApiMethod: String, CaseIterable {
     case hideAllPaywalls = "hide_all_paywalls"
     case canShowPaywallFor = "can_show_paywall_for"
     case getPaywallInfo = "get_paywall_info"
+    case getDiagnosticInfo = "get_diagnostic_info"
     case upsellViewForTrigger = "upsell_view_for_trigger"
     case resetHelium = "reset_helium"
     case addHeliumEventListener = "add_helium_event_listener"
@@ -56,6 +57,8 @@ enum SdkApiMethod: String, CaseIterable {
             tags.insert(.identity)
         case .setWrapperSdkInfo:
             tags.insert(.config)
+        case .getDiagnosticInfo:
+            tags.formUnion([.identity, .config])
         }
         return tags
     }

@@ -17,6 +17,7 @@ struct DynamicWebView: View {
     let filePath: String
     let backupBundleId: String?
     let backupFilePath: String?
+    let backupPaywallName: String?
     @State private var fileLoadAttempt: FileLoadAttempt = .initialLoad
     
     let triggerName: String?
@@ -60,9 +61,19 @@ struct DynamicWebView: View {
         return actionsDelegate.delegate.paywallSession
     }
     
-    init(filePath: String, backupFilePath: String?, json: JSON, actionsDelegate: ActionsDelegateWrapper, triggerName: String?) {
+    private var currentPaywallSummary: DiagnosticPaywallSummary? {
+        paywallSession.map { session in
+            DiagnosticPaywallSummary(
+                session: session,
+                overridePaywallName: fileLoadAttempt == .backupLoad ? backupPaywallName : nil
+            )
+        }
+    }
+
+    init(filePath: String, backupFilePath: String?, backupPaywallName: String? = nil, json: JSON, actionsDelegate: ActionsDelegateWrapper, triggerName: String?) {
         self.filePath = filePath
         self.backupFilePath = backupFilePath
+        self.backupPaywallName = backupPaywallName
         
         bundleId = HeliumAssetManager.shared.getBundleIdFromURL(filePath)
         if let backupFilePath {
@@ -151,11 +162,17 @@ struct DynamicWebView: View {
        .edgesIgnoringSafeArea(.all)
        .sheet(isPresented: $showControlPanel) {
            if #available(iOS 16.0, *) {
-               HeliumControlPanelView(hostPresentationContext: paywallSession?.presentationContext)
+               HeliumControlPanelView(
+                   hostPresentationContext: paywallSession?.presentationContext,
+                   currentPaywall: currentPaywallSummary
+               )
                    .presentationDetents([.large])
                    .presentationDragIndicator(.visible)
            } else {
-               HeliumControlPanelView(hostPresentationContext: paywallSession?.presentationContext)
+               HeliumControlPanelView(
+                   hostPresentationContext: paywallSession?.presentationContext,
+                   currentPaywall: currentPaywallSummary
+               )
            }
        }
        .onAppear {

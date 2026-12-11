@@ -121,4 +121,34 @@ final class HeliumExampleUITests: XCTestCase {
         XCTAssert(webView.waitForNonExistence(timeout: 5), "Not properly dismissed after purchase.")
     }
 
+    @MainActor
+    func testDiagnosticModalCollapsedToggleAndCopyFeedback() throws {
+        let app = makeApp()
+        app.launchEnvironment["FALLBACK_TEST_MODE"] = "download_failure"
+        app.launchEnvironment["HELIUM_TRIGGER_KEY"] = "diagnostic_ui_test_trigger"
+        app.launch()
+        sleep(2)
+
+        let banner = app.staticTexts["Fallback Paywall"].firstMatch
+        XCTAssert(banner.waitForExistence(timeout: 15), "Fallback debug banner did not appear")
+        sleep(1)
+        banner.tap()
+
+        let diagnosticToggle = app.buttons["Diagnostic info"].firstMatch
+        XCTAssert(diagnosticToggle.waitForExistence(timeout: 10), "Diagnostic info toggle did not appear")
+        XCTAssertEqual(diagnosticToggle.value as? String, "Collapsed")
+
+        let expandedOnlyRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "heliumInitializeId")).firstMatch
+        XCTAssertFalse(expandedOnlyRow.exists, "Expanded-only rows should be hidden while collapsed")
+
+        diagnosticToggle.tap()
+        XCTAssertEqual(diagnosticToggle.value as? String, "Expanded")
+        XCTAssert(expandedOnlyRow.waitForExistence(timeout: 5), "Expanded rows did not appear after toggling")
+
+        expandedOnlyRow.tap()
+
+        let copiedRow = app.buttons["heliumInitializeId, Copied"].firstMatch
+        XCTAssert(copiedRow.waitForExistence(timeout: 5), "Inline copied indicator did not appear in the tapped row")
+    }
+
 }

@@ -11,14 +11,63 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
 
     private func modal(
         for reason: PaywallUnavailableReason,
-        fallbackShown: Bool
+        fallbackShown: Bool,
+        trigger: String? = nil,
+        includesDiagnosticIdentifiers: Bool = true
     ) -> HeliumPaywallDiagnosticView {
-        HeliumPaywallDiagnosticView(
-            content: mapper.mapUnavailable(reason, context: DiagnosticContext(trigger: trigger)),
-            triggerName: trigger,
+        let resolvedTrigger = trigger ?? self.trigger
+        return HeliumPaywallDiagnosticView(
+            content: mapper.mapUnavailable(reason, context: DiagnosticContext(trigger: resolvedTrigger)),
+            triggerName: resolvedTrigger,
             fallbackShown: fallbackShown,
-            onDismiss: {}
+            onDismiss: {},
+            info: DiagnosticInfoFixture.full,
+            includesDiagnosticIdentifiers: includesDiagnosticIdentifiers
         )
+    }
+
+    /// Collapsed by default so the reason, the remediation button and the copy button stay on one
+    /// screen; the four visible fields are the ones support asks for first.
+    func testDiagnosticInfoStartsCollapsedToTheSummary() {
+        let groups = modal(for: .triggerHasNoPaywall, fallbackShown: false).diagnosticInfoGroups(expanded: false)
+
+        XCTAssertEqual(groups.map(\.title), ["Diagnostic info"])
+        XCTAssertEqual(groups[0].rows.map(\.key), ["userId", "heliumPersistentId", "fetchedConfigId", "environment"])
+    }
+
+    func testExpandedDiagnosticInfoListsEveryGroupWithoutAPaywallBlock() {
+        let groups = modal(for: .triggerHasNoPaywall, fallbackShown: false).diagnosticInfoGroups(expanded: true)
+
+        XCTAssertEqual(groups.map(\.title), ["User", "Config", "App", "SDK"])
+    }
+
+    /// The report always carries everything, whatever the section shows.
+    func testReportCarriesTheIdentifiersWhileCollapsed() {
+        let report = modal(for: .triggerHasNoPaywall, fallbackShown: false).report
+
+        XCTAssertTrue(report.hasPrefix("Helium paywall diagnostic\ntrigger: onboarding_end\n"))
+        XCTAssertTrue(report.contains("\nheliumInitializeId: 51E0\n"))
+        XCTAssertTrue(report.hasSuffix("\ngeneratedAt: 2026-12-04T18:02:11Z"))
+    }
+
+    func testProductionReleasePreviewWithholdsIdentifiersFromRowsAndReport() {
+        let previewModal = modal(
+            for: .triggerHasNoPaywall,
+            fallbackShown: false,
+            trigger: "helium_preview_trigger_demo",
+            includesDiagnosticIdentifiers: false
+        )
+
+        XCTAssertTrue(previewModal.diagnosticInfoGroups(expanded: false).isEmpty)
+        XCTAssertTrue(previewModal.diagnosticInfoGroups(expanded: true).isEmpty)
+        XCTAssertTrue(previewModal.report.hasPrefix("Helium paywall diagnostic\ntrigger: helium_preview_trigger_demo\n"))
+        XCTAssertTrue(previewModal.report.contains(previewModal.content.title))
+        XCTAssertTrue(previewModal.report.contains(previewModal.content.body))
+        XCTAssertFalse(previewModal.report.contains("userId:"))
+        XCTAssertFalse(previewModal.report.contains("heliumPersistentId:"))
+        XCTAssertFalse(previewModal.report.contains("paddleCustomerId:"))
+        XCTAssertFalse(previewModal.report.contains("stripeCustomerId:"))
+        XCTAssertFalse(previewModal.report.contains("organizationId:"))
     }
 
     func testOutcomeIsStatedWhenNothingRendered() {

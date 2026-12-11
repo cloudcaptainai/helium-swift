@@ -64,6 +64,23 @@ enum HeliumDiagnosticGate {
         )
     }
 
+    /// Device, account, and payment identifiers are hidden in production release builds even when
+    /// `enableProductionPaywallPreviews` is enabled, so preview permission does not expose them in
+    /// production.
+    static func allowsDiagnosticIdentifiers(
+        isDebugBuild: Bool = isDebugBuild,
+        environment: AppReceiptsHelper.Environment = AppReceiptsHelper.shared.environment
+    ) -> Bool {
+        isDebugBuild || environment != .production
+    }
+
+    static func isDiagnosticInfoCardVisible(
+        isDebugBuild: Bool = isDebugBuild,
+        environment: AppReceiptsHelper.Environment = AppReceiptsHelper.shared.environment
+    ) -> Bool {
+        allowsDiagnosticIdentifiers(isDebugBuild: isDebugBuild, environment: environment)
+    }
+
     /// The SDK ships as source, so this resolves against the host app's build configuration.
     static var isDebugBuild: Bool {
 #if DEBUG
