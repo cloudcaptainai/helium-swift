@@ -58,6 +58,8 @@ class HeliumViewController: UIViewController {
     
     var customWindow: UIWindow?
     
+    let requestedOrientations: UIInterfaceOrientationMask
+    
     private let loadStartTime: DispatchTime?
     private var displayTime: DispatchTime? = nil
     
@@ -67,6 +69,7 @@ class HeliumViewController: UIViewController {
         self.fallbackReason = fallbackReason
         self.isLoading = isLoading
         self.presentationContext = presentationContext
+        self.requestedOrientations = Helium.config.paywallOrientations
         self.contentView = AnyView(contentView
             .environment(\.paywallPresentationState, presentationState))
         if isLoading {
@@ -132,9 +135,20 @@ class HeliumViewController: UIViewController {
         }
     }
     
-    // Only allow portrait paywalls for now
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .portrait
+        Self.supportedOrientations(
+            requested: requestedOrientations,
+            appSupported: UIApplication.shared.supportedInterfaceOrientations(for: viewIfLoaded?.window)
+        )
+    }
+    
+    /// UIKit terminates the app with `UIApplicationInvalidInterfaceOrientation` when a full-screen
+    /// view controller shares no orientation with the app, so a mask like that yields to the app's.
+    static func supportedOrientations(
+        requested: UIInterfaceOrientationMask,
+        appSupported: UIInterfaceOrientationMask
+    ) -> UIInterfaceOrientationMask {
+        requested.isDisjoint(with: appSupported) ? appSupported : requested
     }
     
 }

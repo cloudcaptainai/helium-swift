@@ -839,6 +839,16 @@ public class HeliumConfig {
     /// - Note: .system respects the device's current appearance setting (default)
     public var lightDarkModeOverride: HeliumLightDarkMode = .system
     
+    /// The orientations a paywall shown with `Helium.shared.presentPaywall` can rotate to. This also
+    /// covers second-try paywalls, which Helium presents itself even when the first paywall is embedded.
+    ///
+    /// Your app's supported orientations (Info.plist, or `application(_:supportedInterfaceOrientationsFor:)`)
+    /// still apply. If this mask includes none of them, the paywall uses your app's orientations.
+    /// `HeliumPaywall` and the `.heliumPaywall` modifier follow your app's own orientation rules instead.
+    ///
+    /// Read when a paywall is presented, so a change applies to the next one. Defaults to `.portrait`.
+    public var paywallOrientations: UIInterfaceOrientationMask = .portrait
+    
     /// Registers a third-party entitlements source.
     /// The entitlements manager will query this source alongside StoreKit using OR-logic.
     /// Set this before calling `Helium.shared.initialize()`.
