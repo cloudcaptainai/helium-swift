@@ -65,8 +65,8 @@ final class DiagnosticReportMapperTests: XCTestCase {
             "appAccountToken: 2F1C6A0E",
             "revenueCatAppUserId: rc_1",
             "thirdPartyAnalyticsAnonymousId: anon_1",
-            "stripeCustomerId: cus_1",
             "paddleCustomerId: ctm_1",
+            "stripeCustomerId: cus_1",
             "organizationId: org_1",
             "fetchedConfigId: 7c0e4d12",
             "configStatus: downloadSuccess",
@@ -91,8 +91,8 @@ final class DiagnosticReportMapperTests: XCTestCase {
         appAccountToken: 2F1C6A0E
         revenueCatAppUserId:
         thirdPartyAnalyticsAnonymousId:
-        stripeCustomerId:
         paddleCustomerId:
+        stripeCustomerId:
         organizationId:
         fetchedConfigId:
         configStatus: notDownloadedYet

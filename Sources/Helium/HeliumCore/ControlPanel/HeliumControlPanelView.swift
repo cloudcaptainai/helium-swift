@@ -29,7 +29,9 @@ struct HeliumControlPanelView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         descriptionHeader
-                        diagnosticInfoCard
+                        if HeliumDiagnosticGate.isDiagnosticInfoCardVisible() {
+                            diagnosticInfoCard
+                        }
                         fallbackPreviewCard
                         stateContent
                     }

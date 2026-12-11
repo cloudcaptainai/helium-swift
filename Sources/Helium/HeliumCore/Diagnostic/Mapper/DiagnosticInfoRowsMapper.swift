@@ -36,8 +36,8 @@ struct DiagnosticInfoRowsMapper {
             DiagnosticInfoRow(key: "appAccountToken", value: info.appAccountToken),
             DiagnosticInfoRow(key: "revenueCatAppUserId", value: info.revenueCatAppUserId),
             DiagnosticInfoRow(key: "thirdPartyAnalyticsAnonymousId", value: info.thirdPartyAnalyticsAnonymousId),
-            DiagnosticInfoRow(key: "stripeCustomerId", value: info.stripeCustomerId),
             DiagnosticInfoRow(key: "paddleCustomerId", value: info.paddleCustomerId),
+            DiagnosticInfoRow(key: "stripeCustomerId", value: info.stripeCustomerId),
         ]))
         groups.append(DiagnosticInfoGroup(title: "Config", rows: [
             DiagnosticInfoRow(key: "fetchedConfigId", value: info.fetchedConfigId),

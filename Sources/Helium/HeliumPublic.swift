@@ -270,8 +270,8 @@ public class Helium {
     /// what happened on this device.
     ///
     /// The returned snapshot and its `report` string contain account and payment-provider
-    /// identifiers (`userId`, `appAccountToken`, `revenueCatAppUserId`, `stripeCustomerId`,
-    /// `paddleCustomerId`, `organizationId`); only share them in private support channels.
+    /// identifiers (`userId`, `appAccountToken`, `revenueCatAppUserId`, `paddleCustomerId`,
+    /// `stripeCustomerId`, `organizationId`); only share them in private support channels.
     ///
     /// Available on every build, and before `initialize`; config fields are then empty and
     /// `configStatus` reports the config as not downloaded yet.
@@ -1391,5 +1391,43 @@ public enum HeliumPurchaseError: LocalizedError {
         case .testingProductNotFound:
             return "Could not find product. Please ensure products are properly configured in the Helium dashboard. Returning .failed to surface the misconfiguration."
         }
+    }
+}
+
+/// The identifiers that locate this user, session and configuration in Helium's systems, plus the
+/// app and SDK facts support asks for first. Every value already exists in the SDK; nothing new is
+/// collected.
+public struct HeliumDiagnosticInfo: Codable, Equatable {
+    public let userId: String?
+    public let heliumPersistentId: String
+    public let heliumSessionId: String
+    public let heliumInitializeId: String
+    public let appAccountToken: String
+    public let revenueCatAppUserId: String?
+    public let thirdPartyAnalyticsAnonymousId: String?
+    public let stripeCustomerId: String?
+    public let paddleCustomerId: String?
+    public let organizationId: String?
+    public let fetchedConfigId: String?
+    public let configStatus: String
+    public let configGeneratedAt: String?
+    public let sdk: String
+    public let sdkVersion: String
+    public let wrapperSdk: String?
+    public let wrapperSdkVersion: String?
+    public let appBundleId: String
+    public let appVersion: String
+    public let appBuild: String
+    public let environment: String
+    public let generatedAt: String
+
+    /// The same fields as a plain-text block, one `key: value` per line, ready to drop into a
+    /// support email or a feedback payload.
+    ///
+    /// Contains account and payment-provider identifiers (`userId`, `appAccountToken`,
+    /// `revenueCatAppUserId`, `paddleCustomerId`, `stripeCustomerId`, `organizationId`); only
+    /// share in private support channels.
+    public var report: String {
+        DiagnosticReportMapper().map(info: self, paywall: nil)
     }
 }

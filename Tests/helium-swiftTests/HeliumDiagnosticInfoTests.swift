@@ -101,6 +101,40 @@ final class HeliumDiagnosticInfoTests: XCTestCase {
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(first.target, second.target)
     }
+
+    func testDiagnosticSnapshotUsesBundledFallbackOrganizationIdWhenRemoteConfigIsAbsent() throws {
+        HeliumFetchedConfigManager.reset()
+        HeliumFallbackViewManager.reset()
+        defer {
+            HeliumFetchedConfigManager.reset()
+            HeliumFallbackViewManager.reset()
+        }
+
+        let json = """
+        {
+            "fetchedConfigID": "00000000-0000-0000-0000-000000000001",
+            "organizationID": "org_bundled_fallback",
+            "triggerToPaywalls": {},
+            "segmentBrowserWriteKey": "",
+            "segmentAnalyticsEndpoint": "",
+            "orgName": "Test",
+            "bundles": {}
+        }
+        """
+        let fallbackConfig = try JSONDecoder().decode(HeliumFetchedConfig.self, from: Data(json.utf8))
+        HeliumFallbackViewManager.shared.injectFallbackConfigForTesting(fallbackConfig)
+
+        let snapshot = HeliumFetchedConfigManager.shared.diagnosticSnapshot()
+        XCTAssertEqual(snapshot.organizationId, "org_bundled_fallback")
+        XCTAssertNil(snapshot.fetchedConfigId)
+    }
+
+    func testDiagnosticInfoCardIsHiddenInProductionReleaseBuilds() {
+        XCTAssertFalse(HeliumDiagnosticGate.isDiagnosticInfoCardVisible(isDebugBuild: false, environment: .production))
+        XCTAssertTrue(HeliumDiagnosticGate.isDiagnosticInfoCardVisible(isDebugBuild: false, environment: .sandbox))
+        XCTAssertTrue(HeliumDiagnosticGate.isDiagnosticInfoCardVisible(isDebugBuild: false, environment: .debug))
+        XCTAssertTrue(HeliumDiagnosticGate.isDiagnosticInfoCardVisible(isDebugBuild: true, environment: .production))
+    }
 }
 
 enum DiagnosticInfoFixture {

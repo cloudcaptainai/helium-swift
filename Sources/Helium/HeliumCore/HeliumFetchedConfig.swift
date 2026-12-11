@@ -246,7 +246,7 @@ public class HeliumFetchedConfigManager {
         _fetchLifecycle.withValue { _ in
             let config = self.fetchedConfig
             return DiagnosticConfigSnapshot(
-                organizationId: config?.organizationID,
+                organizationId: config?.organizationID ?? HeliumFallbackViewManager.shared.getConfig()?.organizationID,
                 fetchedConfigId: config?.fetchedConfigID.uuidString,
                 configStatus: self._downloadStatus.rawValue,
                 configGeneratedAt: config?.generatedAt

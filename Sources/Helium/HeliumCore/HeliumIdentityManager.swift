@@ -27,8 +27,9 @@ public class HeliumIdentityManager {
     
     // MARK: - Properties
     private let heliumSessionId: String
-    private(set) var heliumInitializeId: String
+    @HeliumAtomic private(set) var heliumInitializeId: String = ""
     @HeliumAtomic private var heliumUserTraits: HeliumUserTraits = HeliumUserTraits([:])
+    @HeliumAtomic private var persistentIdLock: Void = ()
     private(set) var isFirstHeliumSession: Bool = false
     
     // Used to connect StoreKit purchase events
@@ -42,7 +43,7 @@ public class HeliumIdentityManager {
         // Persistent ID is always UUID -- not expected to get here
         return UUID()
     }
-    private var customAppAccountToken: UUID? = nil
+    @HeliumAtomic private var customAppAccountToken: UUID? = nil
     // Used to connect RevenueCat purchase events
     @HeliumAtomic var revenueCatAppUserId: String? = nil
     
@@ -119,13 +120,44 @@ public class HeliumIdentityManager {
     /// Creates or retrieves the Helium persistent ID
     /// - Returns: The Helium persistent ID
     public func getHeliumPersistentId() -> String {
-        if let existingUserId = UserDefaults.standard.string(forKey: Self.heliumPersistentIdKey) {
-            return existingUserId
-        } else {
+        _persistentIdLock.withValue { _ in
+            if let existingUserId = UserDefaults.standard.string(forKey: Self.heliumPersistentIdKey) {
+                return existingUserId
+            }
             let newUserId = UUID().uuidString
             UserDefaults.standard.setValue(newUserId, forKey: Self.heliumPersistentIdKey)
             return newUserId
         }
+    }
+
+    struct DiagnosticIdentitySnapshot {
+        let userId: String?
+        let heliumPersistentId: String
+        let heliumSessionId: String
+        let heliumInitializeId: String
+        let appAccountToken: String
+        let revenueCatAppUserId: String?
+        let thirdPartyAnalyticsAnonymousId: String?
+        let paddleCustomerId: String?
+        let stripeCustomerId: String?
+    }
+
+    func diagnosticIdentitySnapshot() -> DiagnosticIdentitySnapshot {
+        let persistentId = getHeliumPersistentId()
+        let token = customAppAccountToken
+            ?? UUID(uuidString: persistentId)
+            ?? UUID()
+        return DiagnosticIdentitySnapshot(
+            userId: getCustomUserId(),
+            heliumPersistentId: persistentId,
+            heliumSessionId: getHeliumSessionId(),
+            heliumInitializeId: heliumInitializeId,
+            appAccountToken: token.uuidString,
+            revenueCatAppUserId: revenueCatAppUserId,
+            thirdPartyAnalyticsAnonymousId: getThirdPartyAnalyticsAnonymousId(),
+            paddleCustomerId: getPaddleCustomerId(),
+            stripeCustomerId: getStripeCustomerId()
+        )
     }
     
     /// Gets the current session ID
