@@ -65,6 +65,7 @@ final class HeliumObservabilityEventsTests: XCTestCase {
             "sdk_api_can_show_paywall_for_called presentation,sdk_api",
             "sdk_api_get_paywall_info_called presentation,sdk_api",
             "sdk_api_get_diagnostic_info_called config,identity,sdk_api",
+            "sdk_api_copy_diagnostic_prompt_called config,identity,sdk_api",
             "sdk_api_upsell_view_for_trigger_called deprecated_api,presentation,sdk_api",
             "sdk_api_reset_helium_called lifecycle,sdk_api",
             "sdk_api_add_helium_event_listener_called lifecycle,sdk_api",

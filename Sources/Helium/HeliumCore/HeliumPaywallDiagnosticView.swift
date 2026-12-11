@@ -41,6 +41,7 @@ struct HeliumPaywallDiagnosticView: View {
 
     private let styleMapper = DiagnosticCategoryStyleMapper()
     private let reportMapper = DiagnosticReportMapper()
+    private let promptMapper = DiagnosticPromptMapper()
     private let rowsMapper = DiagnosticInfoRowsMapper()
 
     private var style: DiagnosticCategoryStyle {
@@ -52,6 +53,17 @@ struct HeliumPaywallDiagnosticView: View {
             return reportMapper.map(content, trigger: triggerName, info: info)
         }
         return reportMapper.map(content, trigger: triggerName, sdkVersion: info.sdkVersion)
+    }
+
+    var promptSurface: DiagnosticPromptMapper.Surface {
+        if fallbackShown {
+            return isForPreview ? .paywallPreviews : .fallbackShown
+        }
+        return .paywallNotShown
+    }
+
+    var aiPrompt: String {
+        promptMapper.map(report: report, surface: promptSurface)
     }
 
     /// Collapsed, the four values support asks for first; expanded, every group. Either way the
@@ -86,6 +98,7 @@ struct HeliumPaywallDiagnosticView: View {
                     }
                     primaryAction
                     secondaryAction
+                    copyPromptAction
                     if !isForPreview {
                         doNotShowAgainToggle
                     }
@@ -332,6 +345,16 @@ struct HeliumPaywallDiagnosticView: View {
             }
             .padding(.top, 4)
         }
+    }
+
+    private var copyPromptAction: some View {
+        DiagnosticPromptCopyButton(
+            prompt: aiPrompt,
+            surface: promptSurface,
+            copied: $copied,
+            includesIdentifiers: includesDiagnosticIdentifiers
+        )
+        .padding(.top, 4)
     }
 
     private func filledCtaButton(

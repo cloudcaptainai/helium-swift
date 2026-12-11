@@ -18,6 +18,7 @@ struct HeliumDiagnosticInfoView: View {
 
     private let rowsMapper = DiagnosticInfoRowsMapper()
     private let reportMapper = DiagnosticReportMapper()
+    private let promptMapper = DiagnosticPromptMapper()
 
     var groups: [DiagnosticInfoGroup] {
         rowsMapper.groups(info, paywall: paywall)
@@ -25,6 +26,10 @@ struct HeliumDiagnosticInfoView: View {
 
     var report: String {
         reportMapper.map(info: info, paywall: paywall)
+    }
+
+    var aiPrompt: String {
+        promptMapper.map(report: report, surface: .paywallPreviews)
     }
 
     var body: some View {
@@ -45,23 +50,31 @@ struct HeliumDiagnosticInfoView: View {
                         groupCard(group)
                     }
 
-                    Button(action: copyReport) {
-                        Group {
-                            if copied?.target == .report {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "checkmark")
-                                    Text("Copied")
+                    VStack(spacing: 8) {
+                        Button(action: copyReport) {
+                            Group {
+                                if copied?.target == .report {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "checkmark")
+                                        Text("Copied")
+                                    }
+                                } else {
+                                    Text("Copy Diagnostic Report")
                                 }
-                            } else {
-                                Text("Copy Diagnostic Report")
                             }
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.blue)
+                            .foregroundColor(.white)
+                            .cornerRadius(12)
                         }
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
+
+                        DiagnosticPromptCopyButton(
+                            prompt: aiPrompt,
+                            surface: .paywallPreviews,
+                            copied: $copied
+                        )
                     }
                     .padding(.top, 4)
                 }

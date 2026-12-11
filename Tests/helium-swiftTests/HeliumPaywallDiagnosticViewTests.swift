@@ -12,10 +12,10 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
     private func modal(
         for reason: PaywallUnavailableReason,
         fallbackShown: Bool,
-        trigger: String? = nil,
+        triggerName: String? = nil,
         includesDiagnosticIdentifiers: Bool = true
     ) -> HeliumPaywallDiagnosticView {
-        let resolvedTrigger = trigger ?? self.trigger
+        let resolvedTrigger = triggerName ?? trigger
         return HeliumPaywallDiagnosticView(
             content: mapper.mapUnavailable(reason, context: DiagnosticContext(trigger: resolvedTrigger)),
             triggerName: resolvedTrigger,
@@ -54,7 +54,7 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         let previewModal = modal(
             for: .triggerHasNoPaywall,
             fallbackShown: false,
-            trigger: "helium_preview_trigger_demo",
+            triggerName: "helium_preview_trigger_demo",
             includesDiagnosticIdentifiers: false
         )
 
@@ -68,6 +68,79 @@ final class HeliumPaywallDiagnosticViewTests: XCTestCase {
         XCTAssertFalse(previewModal.report.contains("paddleCustomerId:"))
         XCTAssertFalse(previewModal.report.contains("stripeCustomerId:"))
         XCTAssertFalse(previewModal.report.contains("organizationId:"))
+        XCTAssertTrue(previewModal.aiPrompt.contains(previewModal.content.title))
+        XCTAssertFalse(previewModal.aiPrompt.contains("userId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("heliumPersistentId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("paddleCustomerId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("stripeCustomerId:"))
+        XCTAssertFalse(previewModal.aiPrompt.contains("organizationId:"))
+    }
+
+    func testAiPromptWrapsTheSurfaceReport() {
+        let modalView = modal(for: .triggerHasNoPaywall, fallbackShown: false)
+        XCTAssertEqual(modalView.promptSurface, .paywallNotShown)
+        XCTAssertTrue(modalView.aiPrompt.hasPrefix("A Helium paywall was not shown in my app;"))
+        XCTAssertTrue(modalView.aiPrompt.contains("```\n\(modalView.report)\n```"))
+
+        let fallbackModalView = modal(for: .forceShowFallback, fallbackShown: true)
+        XCTAssertEqual(fallbackModalView.promptSurface, .fallbackShown)
+        XCTAssertTrue(
+            fallbackModalView.aiPrompt.hasPrefix(
+                "The requested Helium paywall was not shown in my app; a bundled fallback paywall was shown instead. Explain why and what to change."
+            )
+        )
+        XCTAssertTrue(fallbackModalView.aiPrompt.contains("```\n\(fallbackModalView.report)\n```"))
+
+        let previewFallbackModalView = modal(
+            for: .forceShowFallback,
+            fallbackShown: true,
+            triggerName: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER
+        )
+        XCTAssertEqual(previewFallbackModalView.promptSurface, .paywallPreviews)
+        XCTAssertTrue(previewFallbackModalView.aiPrompt.hasPrefix("A Helium paywall was shown in my app;"))
+
+        let infoView = HeliumDiagnosticInfoView(
+            info: DiagnosticInfoFixture.full,
+            paywall: DiagnosticInfoFixture.paywall
+        )
+        XCTAssertTrue(infoView.aiPrompt.hasPrefix("A Helium paywall was shown in my app;"))
+        XCTAssertTrue(infoView.aiPrompt.contains("```\n\(infoView.report)\n```"))
+    }
+
+    func testCopyPromptActionWritesPromptTracksSurfaceAndConfirms() {
+        var copiedStrings: [String] = []
+        var trackedSurfaces: [DiagnosticPromptMapper.Surface] = []
+        let action = DiagnosticPromptCopyAction(
+            writeToPasteboard: { copiedStrings.append($0) },
+            trackCopy: { trackedSurfaces.append($0) }
+        )
+
+        let modalView = modal(for: .triggerHasNoPaywall, fallbackShown: false)
+        let first = action.copy(prompt: modalView.aiPrompt, surface: modalView.promptSurface)
+        let second = action.copy(prompt: modalView.aiPrompt, surface: modalView.promptSurface)
+
+        let fallbackModalView = modal(for: .forceShowFallback, fallbackShown: true)
+        _ = action.copy(prompt: fallbackModalView.aiPrompt, surface: fallbackModalView.promptSurface)
+
+        let infoView = HeliumDiagnosticInfoView(
+            info: DiagnosticInfoFixture.full,
+            paywall: DiagnosticInfoFixture.paywall
+        )
+        _ = action.copy(prompt: infoView.aiPrompt, surface: .paywallPreviews)
+
+        XCTAssertEqual(copiedStrings, [modalView.aiPrompt, modalView.aiPrompt, fallbackModalView.aiPrompt, infoView.aiPrompt])
+        XCTAssertEqual(trackedSurfaces, [.paywallNotShown, .paywallNotShown, .fallbackShown, .paywallPreviews])
+        XCTAssertEqual(first.target, .prompt)
+        XCTAssertEqual(second.target, .prompt)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(
+            DiagnosticPromptCopyAction.notice(includesIdentifiers: true),
+            "Contains account and payment IDs. Share only in private channels. Copied text is available on your other Apple devices."
+        )
+        XCTAssertEqual(
+            DiagnosticPromptCopyAction.notice(includesIdentifiers: false),
+            "Copied text is available on your other Apple devices."
+        )
     }
 
     func testOutcomeIsStatedWhenNothingRendered() {
