@@ -1,7 +1,58 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Helium
 
 final class EventSystemTests: HeliumTestCase {
+
+    @MainActor
+    func testOverlappingEmbeddedPaywallsOpenAndCloseIndependently() throws {
+        let firstTrigger = "embedded_first"
+        let secondTrigger = "embedded_second"
+        let config = makeTestConfig(triggers: [
+            firstTrigger: makeTestPaywallInfo(trigger: firstTrigger),
+            secondTrigger: makeTestPaywallInfo(trigger: secondTrigger),
+        ], bundles: [
+            firstTrigger: "<html><body>First paywall</body></html>",
+            secondTrigger: "<html><body>Second paywall</body></html>",
+        ])
+        injectConfig(config)
+
+        func makeView(trigger: String) throws -> DynamicBaseTemplateView {
+            try DynamicBaseTemplateView(
+                paywallSession: makeTestSession(trigger: trigger, paywallInfo: config.triggerToPaywalls[trigger]),
+                fallbackReason: nil,
+                filePath: HeliumAssetManager.bundleDir.appendingPathComponent("\(trigger).html").path,
+                backupFilePath: nil,
+                resolvedConfig: JSON(["baseStack": ["componentProps": ["showProgress": true]]])
+            )
+        }
+
+        let visibility = EmbeddedPaywallVisibility()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window.rootViewController = UIHostingController(rootView: EmbeddedPaywallPair(
+            visibility: visibility,
+            first: try makeView(trigger: firstTrigger),
+            second: try makeView(trigger: secondTrigger)
+        ))
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+
+        waitForEventDispatch { self.listener.eventsOfType(PaywallOpenEvent.self).count >= 2 }
+        let opens = listener.eventsOfType(PaywallOpenEvent.self)
+        XCTAssertEqual(opens.map(\.triggerName).sorted(), [firstTrigger, secondTrigger])
+        XCTAssertTrue(opens.allSatisfy { $0.viewType == .embedded })
+        XCTAssertTrue(listener.eventsOfType(PaywallCloseEvent.self).isEmpty)
+
+        visibility.showFirst = false
+        waitForEventDispatch { !self.listener.eventsOfType(PaywallCloseEvent.self).isEmpty }
+        XCTAssertEqual(listener.eventsOfType(PaywallCloseEvent.self).map(\.triggerName), [firstTrigger])
+
+        visibility.showSecond = false
+        waitForEventDispatch { self.listener.eventsOfType(PaywallCloseEvent.self).count >= 2 }
+        XCTAssertEqual(listener.eventsOfType(PaywallCloseEvent.self).map(\.triggerName), [firstTrigger, secondTrigger])
+        XCTAssertEqual(listener.eventsOfType(PaywallOpenEvent.self).count, 2)
+    }
 
     func testFireEventReachesAllThreeTargets() {
         let captor = PaywallEventHandlersCaptor()
@@ -72,6 +123,24 @@ final class EventSystemTests: HeliumTestCase {
 
         for (event, expectedName) in events {
             XCTAssertEqual(event.eventName, expectedName, "Event \(type(of: event)) has wrong eventName")
+        }
+    }
+}
+
+private final class EmbeddedPaywallVisibility: ObservableObject {
+    @Published var showFirst = true
+    @Published var showSecond = true
+}
+
+private struct EmbeddedPaywallPair: View {
+    @ObservedObject var visibility: EmbeddedPaywallVisibility
+    let first: DynamicBaseTemplateView
+    let second: DynamicBaseTemplateView
+
+    var body: some View {
+        VStack {
+            if visibility.showFirst { first }
+            if visibility.showSecond { second }
         }
     }
 }
