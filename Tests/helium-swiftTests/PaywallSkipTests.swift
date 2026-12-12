@@ -250,6 +250,83 @@ final class PaywallSkipTests: HeliumTestCase {
     }
 
     @MainActor
+    func testModalSkipsConfigArrivingDuringEntitlementWait() throws {
+        Helium.shared.markInitializedForTesting()
+        injectConfig(try experimentConfig(shouldShow: true))
+        let started = expectation(description: "Entitlement check started")
+        let source = SuspendedPaywallEntitlementsSource(started: started)
+        Helium.config.thirdPartyEntitlementsSource = source
+        defer {
+            Helium.config.thirdPartyEntitlementsSource = nil
+            Task { await source.release() }
+        }
+        var reason: PaywallNotShownReason?
+        Helium.shared.presentPaywall(
+            trigger: "checkout",
+            config: PaywallPresentationConfig(dontShowIfAlreadyEntitled: true),
+            onPaywallNotShown: { reason = $0 }
+        )
+        wait(for: [started], timeout: 3)
+
+        injectConfig(try experimentConfig())
+        Task { await source.release() }
+        waitForEventDispatch { reason != nil }
+        drainMainActor()
+
+        XCTAssertEqual(reason, .targetingHoldout)
+        let events = mockDelegate.receivedEvents
+        XCTAssertEqual(events.filter { $0 is UserAllocatedEvent }.count, 1)
+        XCTAssertEqual(events.compactMap { ($0 as? PaywallSkippedEvent)?.skipReason }, [.targetingHoldout])
+        XCTAssertFalse(events.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent })
+        XCTAssertFalse(Helium.shared.hidePaywall())
+    }
+
+    @MainActor
+    func testLoadingSkipsConfigArrivingDuringEntitlementWait() throws {
+        try configureFallbackView()
+        let root = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        let started = expectation(description: "Download decision awaiting entitlement")
+        let source = SuspendedPaywallEntitlementsSource(started: started)
+        Helium.config.thirdPartyEntitlementsSource = source
+        defer {
+            _ = HeliumPaywallPresenter.shared.hideUpsell(animated: false)
+            drainMainActor()
+            window.isHidden = true
+            window.rootViewController = nil
+            Helium.config.thirdPartyEntitlementsSource = nil
+            Task { await source.release() }
+        }
+
+        var reason: PaywallNotShownReason?
+        Helium.shared.presentPaywall(
+            trigger: "checkout",
+            config: PaywallPresentationConfig(presentFromViewController: root, dontShowIfAlreadyEntitled: true, loadingBudget: 10),
+            onPaywallNotShown: { reason = $0 }
+        )
+        waitForEventDispatch { root.presentedViewController is HeliumViewController }
+        XCTAssertEqual((root.presentedViewController as? HeliumViewController)?.isLoading, true)
+
+        injectConfig(try experimentConfig(shouldShow: true))
+        NotificationCenter.default.post(name: NSNotification.Name("HeliumConfigDownloadComplete"), object: nil)
+        wait(for: [started], timeout: 3)
+
+        injectConfig(try experimentConfig())
+        Task { await source.release() }
+        waitForEventDispatch(timeout: 3) { reason != nil }
+        drainMainActor()
+
+        XCTAssertEqual(reason, .targetingHoldout)
+        XCTAssertFalse(Helium.shared.hidePaywall())
+        let events = mockDelegate.receivedEvents
+        XCTAssertEqual(events.filter { $0 is UserAllocatedEvent }.count, 1)
+        XCTAssertEqual(events.compactMap { ($0 as? PaywallSkippedEvent)?.skipReason }, [.targetingHoldout])
+        XCTAssertFalse(events.contains { $0 is PaywallOpenEvent || $0 is PaywallOpenFailedEvent })
+    }
+
+    @MainActor
     func testRegularLoadingResolvesLatestAssignmentAndSessionAttribution() async throws {
         try await assertLoadingAssignmentAfterRefresh()
     }
