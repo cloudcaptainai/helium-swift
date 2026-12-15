@@ -24,6 +24,10 @@ struct HeliumExampleApp: App {
     }
     
     private func configureHelium() {
+        if AASmoke.isEnabled {
+            AASmoke.start(apiKey: AppConfig.apiKey)
+            return
+        }
         let loadStateTestTrigger = ProcessInfo.processInfo.environment["LOAD_STATE_TEST_TRIGGER"]
         let fallbackTestMode = ProcessInfo.processInfo.environment["FALLBACK_TEST_MODE"]
         preInitializeTestSetup(loadStateTestTrigger: loadStateTestTrigger, fallbackTestMode: fallbackTestMode)
