@@ -140,10 +140,9 @@ struct HeliumPreviewEligibilityRow: Equatable {
 }
 
 extension HeliumPreviewEligibilityRow {
-    static func rows(storeCountry: String?, deviceRegion: String?, ipCountry: String?) -> [HeliumPreviewEligibilityRow] {
+    static func rows(storeCountry: String?, ipCountry: String?) -> [HeliumPreviewEligibilityRow] {
         [
             HeliumPreviewEligibilityRow(label: "App Store country", value: storeCountry),
-            HeliumPreviewEligibilityRow(label: "iPhone Region", value: deviceRegion),
             HeliumPreviewEligibilityRow(label: "Network location", value: ipCountry),
         ]
     }

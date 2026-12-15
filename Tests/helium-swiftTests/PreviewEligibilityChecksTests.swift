@@ -26,29 +26,28 @@ final class PreviewEligibilityChecksTests: XCTestCase {
     // MARK: - Rows
 
     func testAllUSSignalsPass() {
-        let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "US", deviceRegion: "US", ipCountry: "US")
+        let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "US", ipCountry: "US")
 
         XCTAssertEqual(rows.map(\.text), [
             "App Store country (US)",
-            "iPhone Region (US)",
             "Network location (US)",
         ])
-        XCTAssertEqual(rows.map(\.isUS), [true, true, true])
+        XCTAssertEqual(rows.map(\.isUS), [true, true])
     }
 
-    func testNonUSRegionIsTheOnlyFailingRow() {
-        let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "US", deviceRegion: "GB", ipCountry: "US")
+    func testNonUSStorefrontIsTheOnlyFailingRow() {
+        let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "GB", ipCountry: "US")
 
-        XCTAssertEqual(rows.map(\.isUS), [true, false, true])
-        XCTAssertEqual(rows[1].text, "iPhone Region (GB)")
+        XCTAssertEqual(rows.map(\.isUS), [false, true])
+        XCTAssertEqual(rows[0].text, "App Store country (GB)")
     }
 
     func testMissingNetworkLocationShowsUnknownAndFails() {
         for missing in [nil, "", "  "] as [String?] {
-            let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "US", deviceRegion: "US", ipCountry: missing)
+            let rows = HeliumPreviewEligibilityRow.rows(storeCountry: "US", ipCountry: missing)
 
-            XCTAssertEqual(rows[2].text, "Network location (unknown)")
-            XCTAssertFalse(rows[2].isUS)
+            XCTAssertEqual(rows[1].text, "Network location (unknown)")
+            XCTAssertFalse(rows[1].isUS)
         }
     }
 
@@ -111,7 +110,7 @@ final class PreviewEligibilityChecksTests: XCTestCase {
 
         let strings = realPurchaseCardStrings()
 
-        XCTAssertTrue(strings.contains(HeliumPreviewConfigurationView.vpnCaption), "\(strings)")
+        XCTAssertTrue(strings.contains("App Store country and network location must both be US for a real purchase. A VPN only changes the network location."), "\(strings)")
         XCTAssertTrue(strings.contains("Check again"), "\(strings)")
         XCTAssertFalse(strings.contains { $0.contains("Region outside the US") }, "\(strings)")
     }
