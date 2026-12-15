@@ -29,13 +29,12 @@ struct HeliumPreviewConfigurationView: View {
         return effective
     }
 
-    static let vpnCaption = "All three must be US for a real purchase. A VPN only changes the network location."
+    static let vpnCaption = "App Store country and network location must both be US for a real purchase. A VPN only changes the network location."
     static let eligibilityCheckFailedText = "Couldn't check eligibility."
 
     var eligibilityRows: [HeliumPreviewEligibilityRow] {
         HeliumPreviewEligibilityRow.rows(
             storeCountry: AppStoreCountryHelper.shared.getStoreCountryCode(),
-            deviceRegion: Locale.current.regionCode,
             ipCountry: previewSettings.previewEligibilityIpCountry
         )
     }
