@@ -102,6 +102,29 @@ final class PaddleBFFClientTests: XCTestCase {
         )
     }
 
+    func testCreateTransactionCheckout_capturesPaddleCheckoutContextHeader() async throws {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 201,
+                httpVersion: nil,
+                headerFields: [
+                    "Content-Type": "application/json",
+                    "Paddle-Checkout-Context": "signed-context-value",
+                ]
+            )!
+            return (response, Self.stubResponseBody.data(using: .utf8)!)
+        }
+
+        let result = try await client.createTransactionCheckout(
+            transactionId: "txn_xxx",
+            paddleClientToken: "test_abc123",
+            iosBundleId: nil
+        )
+
+        XCTAssertEqual(result.paddleCheckoutContext, "signed-context-value")
+    }
+
     // MARK: - Body shape
 
     func testCreateTransactionCheckout_sendsTransactionIdInBody() async throws {
