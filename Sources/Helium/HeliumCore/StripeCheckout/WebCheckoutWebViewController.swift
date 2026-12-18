@@ -110,11 +110,16 @@ final class WebCheckoutWebViewController: WebCheckoutBrowserViewController, WKNa
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        activityIndicator.stopAnimating()
-        closeIfNothingEverRendered()
+        handleNavigationFailure(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationFailure(error)
+    }
+
+    private func handleNavigationFailure(_ error: Error) {
+        let error = error as NSError
+        guard error.domain != NSURLErrorDomain || error.code != NSURLErrorCancelled else { return }
         activityIndicator.stopAnimating()
         closeIfNothingEverRendered()
     }
