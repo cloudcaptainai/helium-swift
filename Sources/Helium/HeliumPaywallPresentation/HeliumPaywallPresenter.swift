@@ -437,6 +437,8 @@ class HeliumPaywallPresenter {
         if presenter == nil, let windowScene = UIWindowHelper.findActiveWindow()?.windowScene {
             let newWindow = UIWindow(windowScene: windowScene)
             let containerVC = UIViewController()
+            newWindow.backgroundColor = .clear
+            containerVC.view.backgroundColor = .clear
             newWindow.rootViewController = containerVC
             newWindow.windowLevel = .alert + 1
             newWindow.makeKeyAndVisible()

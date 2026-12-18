@@ -117,6 +117,10 @@ class HeliumViewController: UIViewController {
         presentationState.heliumViewController = self
         
         let modalView = UIHostingController(rootView: contentView)
+        if customWindow != nil {
+            view.backgroundColor = .clear
+            modalView.view.backgroundColor = .clear
+        }
         self.hostingController = modalView
         addChild(modalView)
         view.addSubview(modalView.view)

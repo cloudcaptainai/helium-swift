@@ -31,11 +31,12 @@ final class WebCheckoutWebViewController: WebCheckoutBrowserViewController, WKNa
     /// does, and owns its own way out — closing is a cancel redirect like any other.
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .clear
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        // Painted before the first load so the wait for the first byte shows this rather
-        // than the web view's white default.
+        webView.alpha = 0
+        webView.accessibilityElementsHidden = true
         if let background = loadingCover.backgroundColor {
             webView.isOpaque = false
             webView.backgroundColor = background
@@ -74,6 +75,9 @@ final class WebCheckoutWebViewController: WebCheckoutBrowserViewController, WKNa
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.spinnerDelay * 1_000_000_000))
             guard let self, !hasRenderedSomething else { return }
+            if case .color(let color) = loadingCover {
+                view.backgroundColor = color
+            }
             activityIndicator.startAnimating()
         }
     }
@@ -96,9 +100,13 @@ final class WebCheckoutWebViewController: WebCheckoutBrowserViewController, WKNa
         Helium.shared.routeCheckoutReturnURL(requested)
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !hasRenderedSomething else { return }
         hasRenderedSomething = true
         activityIndicator.stopAnimating()
+        webView.accessibilityElementsHidden = false
+        webView.alpha = 1
+        view.backgroundColor = .clear
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

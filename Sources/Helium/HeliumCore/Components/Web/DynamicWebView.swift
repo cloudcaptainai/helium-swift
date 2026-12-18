@@ -99,6 +99,14 @@ struct DynamicWebView: View {
         shouldEnableScroll = json["shouldEnableScroll"].bool ?? true
     }
 
+    private var revealWebContentWhenLoaded: Bool {
+        presentationState.heliumViewController?.customWindow != nil
+    }
+
+    private var isStagingWebContent: Bool {
+        revealWebContentWhenLoaded && !isContentLoaded
+    }
+
     var body: some View {
        ZStack {
            // Background view - shows either initial background or post-load background when content is loaded
@@ -110,7 +118,8 @@ struct DynamicWebView: View {
                        .ignoresSafeArea()
                        .transition(.opacity)
                }
-           } else if let bg = effectiveColorScheme == .dark && darkModeBackgroundConfig != nil ?
+           } else if (!isStagingWebContent || showShimmer || showProgressView),
+                     let bg = effectiveColorScheme == .dark && darkModeBackgroundConfig != nil ?
                darkModeBackgroundConfig : backgroundConfig {
                // Show initial background
                bg.makeBackgroundView()
@@ -126,34 +135,33 @@ struct DynamicWebView: View {
                .padding(.horizontal, -1)
                .ignoresSafeArea()
                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-           } else if showShimmer {
+               .opacity(isStagingWebContent ? 0 : 1)
+               .accessibilityHidden(isStagingWebContent)
+           }
+
+           if !isContentLoaded && (webView == nil || revealWebContentWhenLoaded) && showShimmer {
                VStack {}
                    .padding()
                    .padding(.top, UIScreen.main.bounds.height * 0.2)
                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                    .shimmer(config: shimmerConfig)
-           } else if showProgressView {
+           } else if !isContentLoaded && (webView == nil || revealWebContentWhenLoaded) && showProgressView {
                ProgressView()
                    .ignoresSafeArea()
                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
            }
 
            if processingVisible {
-               let activeBgConfig = effectiveColorScheme == .dark && darkModePostLoadBackgroundConfig != nil
-                   ? darkModePostLoadBackgroundConfig : postLoadBackgroundConfig
                ZStack {
-                   if let activeBgConfig {
-                       activeBgConfig.makeBackgroundView()
-                           .opacity(0.65)
-                           .ignoresSafeArea()
-                   } else {
-                       Color.black.opacity(0.3)
-                           .ignoresSafeArea()
-                   }
+                   Color.clear
+                       .contentShape(Rectangle())
+                       .ignoresSafeArea()
                    ProgressView()
                        .progressViewStyle(.circular)
                        .controlSize(.large)
-                       .tint(activeBgConfig?.preferredContrastColor ?? .white)
+                       .tint(.white)
+                       .padding(16)
+                       .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
                }
                .transition(.opacity)
                .allowsHitTesting(true)
