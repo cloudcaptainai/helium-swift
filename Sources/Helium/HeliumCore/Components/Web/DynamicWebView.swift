@@ -34,6 +34,7 @@ struct DynamicWebView: View {
     let shouldEnableScroll: Bool
     
     @State private var isContentLoaded = false
+    @State private var hasLoadedContent = false
     @State private var contentLoadedAt: Date? = nil
     @State private var jsCrashProbeActive = false
     @State private var terminationReloadCount = 0
@@ -104,11 +105,16 @@ struct DynamicWebView: View {
     }
 
     private var isStagingWebContent: Bool {
-        revealWebContentWhenLoaded && !isContentLoaded
+        revealWebContentWhenLoaded && !hasLoadedContent
     }
 
     var body: some View {
        ZStack {
+           if revealWebContentWhenLoaded && hasLoadedContent && !isContentLoaded {
+               Color(uiColor: .systemBackground)
+                   .ignoresSafeArea()
+           }
+
            // Background view - shows either initial background or post-load background when content is loaded
            if isContentLoaded {
                if let postLoadBg = effectiveColorScheme == .dark && darkModePostLoadBackgroundConfig != nil ?
@@ -193,6 +199,7 @@ struct DynamicWebView: View {
       .onReceive(NotificationCenter.default.publisher(for: .webViewContentLoaded)) { res in
           if !isContentLoaded && res.object as? WKNavigationDelegate === webView?.navigationDelegate {
               isContentLoaded = true
+              hasLoadedContent = true
               contentLoadedAt = Date()
               // The bundle defines heliumUpdateSafeAreaInsets while loading, so earlier pushes from
               // view updates may have been dropped.
