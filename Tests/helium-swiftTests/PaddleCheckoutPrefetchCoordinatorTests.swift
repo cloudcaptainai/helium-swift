@@ -1620,11 +1620,14 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         let unitPrice = try XCTUnwrap((item["price"] as? [String: Any])?["unit_price"] as? [String: Any])
         XCTAssertEqual(unitPrice["amount"] as? String, "499")
         XCTAssertEqual(unitPrice["currency_code"] as? String, "USD")
+        XCTAssertEqual(item["tax_rate"] as? Double, 0)
 
         let recurring = try XCTUnwrap(data["recurring_totals"] as? [String: Any])
         XCTAssertEqual(recurring["total"] as? Double, 4.99)
+        XCTAssertEqual(recurring["subtotal"] as? Double, 4.99)
         let totals = try XCTUnwrap(data["totals"] as? [String: Any])
         XCTAssertEqual(totals["total"] as? Double, 0)
+        XCTAssertEqual(totals["subtotal"] as? Double, 0)
 
         let discount = try XCTUnwrap(data["discount"] as? [String: Any])
         XCTAssertEqual(discount["id"] as? String, "disc_x")
@@ -1665,15 +1668,41 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         }
 
         let item = try XCTUnwrap((data["items"] as? [[String: Any]])?.first)
-        for key in ["id", "quantity", "totals", "recurring_totals", "product", "price_id", "tax_rate"] {
+        for key in ["id", "quantity", "totals", "recurring_totals", "product", "price_id"] {
             XCTAssertNil(item[key], "items[].\(key) should be dropped by the trim")
         }
+        XCTAssertNotNil(item["tax_rate"], "items[].tax_rate must be preserved for localized VAT calculation")
         let price = try XCTUnwrap(item["price"] as? [String: Any])
         XCTAssertEqual(Set(price.keys), ["unit_price"], "items[].price should only contain unit_price")
 
         let methods = try XCTUnwrap((data["payments"] as? [String: Any])?["methods_available"] as? [[String: Any]])
         XCTAssertEqual(Set(methods[0].keys), ["type", "stripe_options"],
                        "Apple Pay entry should be trimmed to {type, stripe_options} only")
+    }
+
+    func testPrefetch_forwardsPaddleLocaleToBFF() async throws {
+        MockURLProtocol.requestHandler = bothSucceedHandler()
+
+        coordinator.prefetch(
+            paywallSession: testSession,
+            priceIds: ["pri_locale"],
+            paddleClientToken: "test_xyz",
+            iosBundleId: nil,
+            paddleLocale: "de"
+        )
+        let outcome = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_locale")
+        guard case .ready = outcome else {
+            XCTFail("Expected .ready; got \(outcome)")
+            return
+        }
+
+        let bffRequest = try XCTUnwrap(MockURLProtocol.capturedRequests.first {
+            ($0.url?.absoluteString ?? "").contains("/transaction-checkout")
+        })
+        let bodyDict = try XCTUnwrap(JSONSerialization.jsonObject(with: bffRequest.httpBody ?? Data()) as? [String: Any])
+        let data = try XCTUnwrap(bodyDict["data"] as? [String: Any])
+        let settings = try XCTUnwrap(data["settings"] as? [String: Any])
+        XCTAssertEqual(settings["locale"] as? String, "de")
     }
 
     // MARK: - Already-entitled encoding for non-tapped products

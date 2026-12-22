@@ -261,6 +261,79 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertEqual(child["initialPaddleProduct"] as? String, "pro_b:pri_b")
     }
 
+    func testBuildEnrichedCheckoutURL_emitsLocaleAndStoreCountryCodeInCtx() throws {
+        Helium.lastApiKeyUsed = "test_api_key_for_locale_ctx"
+        defer { Helium.lastApiKeyUsed = nil }
+
+        let manager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: HeliumPaymentEntitlementsSource(provider: .paddle)
+        )
+        let event = PurchaseSucceededEvent(
+            productId: "", triggerName: "t", paywallName: "P",
+            storeKitTransactionId: nil, storeKitOriginalTransactionId: nil,
+            paymentProcessor: .paddle, secondTry: false
+        )
+        let analytics = HeliumAnalyticsManager.shared.buildLoggedEvent(for: event, paywallSession: makeTestSession())
+
+        let url = try manager.buildEnrichedCheckoutURL(
+            baseURL: try XCTUnwrap(URL(string: "https://example.com/a")),
+            analyticsEvent: analytics,
+            productKey: "pro_a:pri_a",
+            triggerName: "t",
+            successURL: "myapp://ok",
+            cancelURL: "myapp://cancel",
+            introOfferEligible: true,
+            preferredLanguages: ["de-DE", "en-US"],
+            storeCountryCode: " de "
+        )
+
+        let fragment = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment)
+        let compressed = try XCTUnwrap(base64URLDecode(String(fragment.dropFirst("ctx=".count))))
+        let data = try decompressWithAppleZlib(compressed, originalSize: 8192)
+        let ctx = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let locale = try XCTUnwrap(ctx["locale"] as? [String: Any])
+        XCTAssertEqual(locale["preferredLanguages"] as? [String], ["de-DE", "en-US"])
+        XCTAssertEqual(ctx["countryCode"] as? String, "DE")
+    }
+
+    func testBuildEnrichedCheckoutURL_omitsBlankLocaleAndCountryCodeInCtx() throws {
+        Helium.lastApiKeyUsed = "test_api_key_for_blank_locale_ctx"
+        defer { Helium.lastApiKeyUsed = nil }
+
+        let manager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: HeliumPaymentEntitlementsSource(provider: .paddle)
+        )
+        let event = PurchaseSucceededEvent(
+            productId: "", triggerName: "t", paywallName: "P",
+            storeKitTransactionId: nil, storeKitOriginalTransactionId: nil,
+            paymentProcessor: .paddle, secondTry: false
+        )
+        let analytics = HeliumAnalyticsManager.shared.buildLoggedEvent(for: event, paywallSession: makeTestSession())
+
+        let url = try manager.buildEnrichedCheckoutURL(
+            baseURL: try XCTUnwrap(URL(string: "https://example.com/a")),
+            analyticsEvent: analytics,
+            productKey: "pro_a:pri_a",
+            triggerName: "t",
+            successURL: "myapp://ok",
+            cancelURL: "myapp://cancel",
+            introOfferEligible: true,
+            preferredLanguages: ["   "],
+            storeCountryCode: "  "
+        )
+
+        let fragment = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment)
+        let compressed = try XCTUnwrap(base64URLDecode(String(fragment.dropFirst("ctx=".count))))
+        let data = try decompressWithAppleZlib(compressed, originalSize: 8192)
+        let ctx = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertNil(ctx["locale"])
+        XCTAssertNil(ctx["countryCode"])
+    }
+
     func testBuildEnrichedCheckoutURL_omitsCustomPaywallTraitsWhenFlagOff() async throws {
         Helium.lastApiKeyUsed = "test_api_key_for_traits_off"
         HeliumFetchedConfigManager.shared.setFeatureFlagsForTesting(JSON(["webCheckoutPaywallTraits": false]))
