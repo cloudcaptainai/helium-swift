@@ -414,6 +414,7 @@ public class Helium {
                 ExperimentAllocationTracker.shared.reset()
             }
             
+            let didClearUserId = clearUserId && HeliumIdentityManager.shared.getCustomUserId() != nil
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
             
             if clearHeliumEventListeners {
@@ -422,7 +423,7 @@ public class Helium {
             
             Helium.shared.reset()
             
-            if clearUserId {
+            if didClearUserId {
                 HeliumEntitlementsManager.shared.clearWebEntitlements()
             }
 
@@ -498,8 +499,10 @@ public class Helium {
         return HeliumIdentityManager.shared.getStripeCustomerId()
     }
 
-    /// Resets Stripe entitlements and clears the user ID.
-    /// If your app can support multiple Stripe users on the same device, you'll want to call this to effectively "log out" a Stripe user.
+    /// Clears the custom user ID, the cached Stripe customer ID, and local Stripe entitlements.
+    ///
+    /// This does not revoke purchases. A later entitlement refresh may restore Stripe
+    /// entitlements associated with the anonymous user, for example through their app transaction ID.
     public func resetStripeEntitlements() {
         trackSdkApiCall(.resetStripeEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)
@@ -537,8 +540,10 @@ public class Helium {
         return HeliumIdentityManager.shared.getPaddleCustomerId()
     }
     
-    /// Resets Paddle entitlements and clears the user ID.
-    /// If your app can support multiple Paddle users on the same device, you'll want to call this to effectively "log out" a Paddle user.
+    /// Clears the custom user ID, the cached Paddle customer ID, and local Paddle entitlements.
+    ///
+    /// This does not revoke purchases. A later entitlement refresh may restore Paddle
+    /// entitlements associated with the anonymous user, for example through their app transaction ID.
     public func resetPaddleEntitlements() {
         trackSdkApiCall(.resetPaddleEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)

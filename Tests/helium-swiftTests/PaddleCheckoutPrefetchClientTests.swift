@@ -696,6 +696,28 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
     }
 
     @MainActor
+    func testResetWithClearUserIdPreservesAnonymousPaymentEntitlementSnapshots() {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let paddle = HeliumEntitlementsManager.shared.paddleEntitlementsSource
+        let stripe = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        identity.setCustomUserId(nil)
+        defer {
+            identity.setCustomUserId(previousUserId)
+            paddle.clearEntitlements()
+            stripe.clearEntitlements()
+        }
+        paddle.didCompletePurchase(productId: "paddle-test", priceId: nil, subscriptionExpiresAt: nil)
+        stripe.didCompletePurchase(productId: "stripe-test", priceId: nil, subscriptionExpiresAt: nil)
+
+        Helium.resetHelium(clearUserId: true)
+
+        XCTAssertNil(identity.getCustomUserId())
+        XCTAssertFalse(paddle.entitlements(forProductId: "paddle-test").isEmpty)
+        XCTAssertFalse(stripe.entitlements(forProductId: "stripe-test").isEmpty)
+    }
+
+    @MainActor
     func testManualReinitializationRefreshesClearedPaymentEntitlements() async throws {
         let identity = HeliumIdentityManager.shared
         let previousUserId = identity.getCustomUserId()
