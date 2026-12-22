@@ -113,7 +113,7 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             if path.hasSuffix("/check-entitlement") {
                 responseBody = ["hasActiveEntitlement": false, "subscriptions": []]
             } else if path.hasSuffix("/update-customer-metadata") {
-                responseBody = ["updated": true]
+                responseBody = ["updated": true, "subscriptionsSyncStatus": "partial"]
             } else if path.hasSuffix("/create-portal-session") {
                 responseBody = ["portalUrl": "https://example.com/portal"]
             } else {
@@ -143,8 +143,9 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             await source.refreshEntitlementsJoiningInFlightFetch()
 
             let manager = ExternalWebCheckoutManager(provider: provider, entitlementsSource: source)
-            let updated = try await manager.updateCustomerMetadata()
-            XCTAssertTrue(updated)
+            let update = try await manager.updateCustomerMetadata()
+            XCTAssertTrue(update.updated ?? false)
+            XCTAssertEqual(update.subscriptionsSyncStatus, "partial")
             let portalURL = try await manager.createPortalSession()
             XCTAssertEqual(portalURL.absoluteString, "https://example.com/portal")
         }
