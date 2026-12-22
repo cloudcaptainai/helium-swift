@@ -499,10 +499,11 @@ public class Helium {
         return HeliumIdentityManager.shared.getStripeCustomerId()
     }
 
-    /// Clears the custom user ID, the cached Stripe customer ID, and local Stripe entitlements.
+    /// Clears any custom user ID you have set via `Helium.identify.userId` and associated Stripe entitlements.
     ///
-    /// This does not revoke purchases. A later entitlement refresh may restore Stripe
-    /// entitlements associated with the anonymous user, for example through their app transaction ID.
+    /// If a custom user ID was set (user was "logged in"), this returns the SDK to an anonymous user state.
+    /// An anonymous user can have Stripe entitlements attached to it (for example via the
+    /// device's app transaction ID), so a subsequent entitlement refresh may restore those entitlements.
     public func resetStripeEntitlements() {
         trackSdkApiCall(.resetStripeEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)
@@ -540,10 +541,11 @@ public class Helium {
         return HeliumIdentityManager.shared.getPaddleCustomerId()
     }
     
-    /// Clears the custom user ID, the cached Paddle customer ID, and local Paddle entitlements.
+    /// Clears any custom user ID you have set via `Helium.identify.userId` and associated Paddle entitlements.
     ///
-    /// This does not revoke purchases. A later entitlement refresh may restore Paddle
-    /// entitlements associated with the anonymous user, for example through their app transaction ID.
+    /// If a custom user ID was set (user was "logged in"), this returns the SDK to an anonymous user state.
+    /// An anonymous user can have Paddle entitlements attached to it (for example via the
+    /// device's app transaction ID), so a subsequent entitlement refresh may restore those entitlements.
     public func resetPaddleEntitlements() {
         trackSdkApiCall(.resetPaddleEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)
