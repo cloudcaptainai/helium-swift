@@ -26,10 +26,6 @@ enum HeliumFeatureFlag: String, CaseIterable {
     /// Gates re-checking StoreKit after a purchase delegate reports cancelled. Off (default)
     /// reports the cancel immediately; failures are re-checked regardless.
     case storeRecheckAfterCancel
-
-    /// Gates allowing EU/EEA ip_geo countries during live Paddle checkout prefetch.
-    /// Off (default) preserves the US-only prefetch check.
-    case paddleEuPrefetchEnabled
 }
 
 /// Immutable resolved view of the server's `featureFlags` map.

@@ -575,7 +575,7 @@ final class PaddleCheckoutPrefetchCoordinator {
         let bffStart = Date()
         // Read once so the block branch and the emitted flag state can't disagree.
         let caModalEnabled = HeliumFetchedConfigManager.shared.isFeatureEnabled(.caConsentModalEnabled)
-        let paddleEuPrefetchEnabled = HeliumFetchedConfigManager.shared.isFeatureEnabled(.paddleEuPrefetchEnabled)
+        let supportedCountries = HeliumFetchedConfigManager.shared.getPaddleSupportedCountries()
         do {
             let paddleResult = try await bffClient.createTransactionCheckout(
                 transactionId: banditResponse.transactionId,
@@ -583,7 +583,7 @@ final class PaddleCheckoutPrefetchCoordinator {
                 iosBundleId: iosBundleId
             )
             let isSandboxCheckout = paddleResult.sandbox
-            if !isSimulatedPreviewRun, !isSandboxCheckout, !Self.isEligibleBuyer(in: paddleResult.rawBody, euEnabled: paddleEuPrefetchEnabled) {
+            if !isSimulatedPreviewRun, !isSandboxCheckout, !Self.isEligibleBuyer(in: paddleResult.rawBody, supportedCountries: supportedCountries) {
                 trackBffCompletion(priceId: priceId, transactionId: banditResponse.transactionId, scope: scope, startedAt: bffStart, chainStartedAt: chainStart, result: .nonUSBlocked(rawBody: paddleResult.rawBody), caConsentModalEnabled: caModalEnabled, isSecondTry: isSecondTry)
                 return .failed(error: PaddleNonUSBuyerBlocked(countryCode: Self.ipGeoCountryCode(in: paddleResult.rawBody)))
             }
@@ -603,24 +603,17 @@ final class PaddleCheckoutPrefetchCoordinator {
         }
     }
 
-    nonisolated static let euEEACountryCodes: Set<String> = [
-        "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
-        "FR", "GR", "HR", "HU", "IE", "IS", "IT", "LI", "LT", "LU",
-        "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK",
-    ]
-
     nonisolated static func isUSBuyer(in rawBody: Data) -> Bool {
         return ipGeoCountryCode(in: rawBody) == "US"
     }
 
-    nonisolated static func isEligibleBuyerCountry(_ countryCode: String?, euEnabled: Bool) -> Bool {
+    nonisolated static func isEligibleBuyerCountry(_ countryCode: String?, supportedCountries: Set<String>) -> Bool {
         guard let countryCode else { return false }
-        if countryCode == "US" { return true }
-        return euEnabled && euEEACountryCodes.contains(countryCode)
+        return supportedCountries.contains(countryCode)
     }
 
-    nonisolated static func isEligibleBuyer(in rawBody: Data, euEnabled: Bool) -> Bool {
-        return isEligibleBuyerCountry(ipGeoCountryCode(in: rawBody), euEnabled: euEnabled)
+    nonisolated static func isEligibleBuyer(in rawBody: Data, supportedCountries: Set<String>) -> Bool {
+        return isEligibleBuyerCountry(ipGeoCountryCode(in: rawBody), supportedCountries: supportedCountries)
     }
 
     nonisolated static func ipGeoCountryCode(in rawBody: Data) -> String? {

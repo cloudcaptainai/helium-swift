@@ -764,7 +764,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         XCTAssertNil(nullBlocked.countryCode)
     }
 
-    func testAwaitOutcome_blocksEUCountryByDefault_whenEuPrefetchFlagOff() async throws {
+    func testAwaitOutcome_blocksEUCountryByDefault_whenSupportedCountriesAbsentOrEmpty() async throws {
         for (priceId, countryCode) in [
             ("pri_de_off", "DE"),
             ("pri_fr_off", "FR"),
@@ -777,26 +777,41 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             )
             let outcome = await prefetchOutcome(body: body, priceId: priceId)
             guard case .failed(let error) = outcome else {
-                XCTFail("\(countryCode) must be blocked when paddleEuPrefetchEnabled is off; got \(outcome)")
+                XCTFail("\(countryCode) must be blocked when paddleSupportedCountries is absent; got \(outcome)")
                 continue
             }
             XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
         }
+
+        HeliumFetchedConfigManager.shared.setPaddleSupportedCountriesForTesting([])
+        let deBody = try bffBody(checkoutId: "che_de_empty", transactionId: "txn_country", countryCode: "DE")
+        let deOutcome = await prefetchOutcome(body: deBody, priceId: "pri_de_empty")
+        guard case .failed(let deError) = deOutcome else {
+            XCTFail("DE must be blocked when paddleSupportedCountries is empty; got \(deOutcome)")
+            return
+        }
+        XCTAssertEqual((deError as? PaddleNonUSBuyerBlocked)?.countryCode, "DE")
+
+        let usBody = try bffBody(checkoutId: "che_us_empty", transactionId: "txn_country", countryCode: "US")
+        let usOutcome = await prefetchOutcome(body: usBody, priceId: "pri_us_empty")
+        guard case .ready = usOutcome else {
+            XCTFail("US must remain allowed when paddleSupportedCountries is empty; got \(usOutcome)")
+            return
+        }
     }
 
-    func testAwaitOutcome_allowsUSAndEUEEAAndBlocksOtherCountries_whenEuPrefetchFlagOn() async throws {
-        HeliumFetchedConfigManager.shared.setFeatureFlagsForTesting(JSON(["paddleEuPrefetchEnabled": true]))
+    func testAwaitOutcome_allowsServerSentSupportedCountriesAndBlocksOthers() async throws {
+        HeliumFetchedConfigManager.shared.setPaddleSupportedCountriesForTesting([
+            "us", " de ", "FR", "NO", "  ", "INVALID",
+        ])
 
         for (priceId, countryCode, shouldPass) in [
             ("pri_us_on", "US", true),
             ("pri_de_on", " de ", true),
             ("pri_fr_on", "FR", true),
-            ("pri_pl_on", "PL", true),
             ("pri_no_on", "NO", true),
-            ("pri_is_on", "IS", true),
-            ("pri_li_on", "LI", true),
+            ("pri_it_on", "IT", false),
             ("pri_mx_on", "MX", false),
-            ("pri_br_on", "BR", false),
             ("pri_jp_on", "JP", false),
         ] {
             let body = try bffBody(
@@ -807,12 +822,12 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             let outcome = await prefetchOutcome(body: body, priceId: priceId)
             if shouldPass {
                 guard case .ready = outcome else {
-                    XCTFail("\(countryCode) must be allowed when paddleEuPrefetchEnabled is on; got \(outcome)")
+                    XCTFail("\(countryCode) must be allowed when present in paddleSupportedCountries; got \(outcome)")
                     continue
                 }
             } else {
                 guard case .failed(let error) = outcome else {
-                    XCTFail("\(countryCode) must be blocked even when paddleEuPrefetchEnabled is on; got \(outcome)")
+                    XCTFail("\(countryCode) must be blocked when absent from paddleSupportedCountries; got \(outcome)")
                     continue
                 }
                 XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
@@ -826,29 +841,44 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         )
         let missingOutcome = await prefetchOutcome(body: missingBody, priceId: "pri_missing_on")
         guard case .failed(let missingError) = missingOutcome else {
-            XCTFail("Missing country must still be blocked when paddleEuPrefetchEnabled is on; got \(missingOutcome)")
+            XCTFail("Missing country must still be blocked when paddleSupportedCountries is set; got \(missingOutcome)")
             return
         }
         XCTAssertNil((missingError as? PaddleNonUSBuyerBlocked)?.countryCode)
     }
 
-    func testIsEligibleBuyerCountry_coversEUEEAAllowlist() {
-        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("US", euEnabled: false))
-        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("US", euEnabled: true))
-        XCTAssertFalse(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(nil, euEnabled: true))
-        XCTAssertFalse(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("MX", euEnabled: true))
+    func testNormalizedPaddleSupportedCountries_andOnLaunchDecoding() throws {
+        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(nil), ["US"])
+        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries([]), ["US"])
+        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(["", "  ", "USA", "12"]), ["US"])
+        XCTAssertEqual(
+            HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(["us", " de ", "fr", "bad"]),
+            ["US", "DE", "FR"]
+        )
 
-        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.euEEACountryCodes.count, 30)
-        for code in PaddleCheckoutPrefetchCoordinator.euEEACountryCodes {
-            XCTAssertFalse(
-                PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(code, euEnabled: false),
-                "\(code) must be rejected when euEnabled is false"
-            )
-            XCTAssertTrue(
-                PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(code, euEnabled: true),
-                "\(code) must be allowed when euEnabled is true"
-            )
+        let id = UUID().uuidString
+        let jsonWithCountries = """
+        {
+            "triggerToPaywalls": {},
+            "segmentBrowserWriteKey": "k",
+            "segmentAnalyticsEndpoint": "e",
+            "fetchedConfigID": "\(id)",
+            "paddleSupportedCountries": ["US", "DE", "FR"]
         }
+        """.data(using: .utf8)!
+        let decodedWith = try JSONDecoder().decode(HeliumFetchedConfig.self, from: jsonWithCountries)
+        XCTAssertEqual(decodedWith.paddleSupportedCountries, ["US", "DE", "FR"])
+
+        let jsonWithoutCountries = """
+        {
+            "triggerToPaywalls": {},
+            "segmentBrowserWriteKey": "k",
+            "segmentAnalyticsEndpoint": "e",
+            "fetchedConfigID": "\(id)"
+        }
+        """.data(using: .utf8)!
+        let decodedWithout = try JSONDecoder().decode(HeliumFetchedConfig.self, from: jsonWithoutCountries)
+        XCTAssertNil(decodedWithout.paddleSupportedCountries)
     }
 
     func testAwaitOutcome_previewRunAllowsNonUSCountry() async throws {

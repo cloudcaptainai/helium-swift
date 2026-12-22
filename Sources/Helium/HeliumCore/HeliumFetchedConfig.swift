@@ -1200,6 +1200,40 @@ public class HeliumFetchedConfigManager {
         self.fetchedConfig = config
     }
 
+    /// Server-configured ISO 3166-1 alpha-2 country codes eligible for live Paddle checkout
+    /// prefetch. Defaults to `["US"]` when absent, empty, or containing only invalid entries.
+    func getPaddleSupportedCountries() -> Set<String> {
+        Self.normalizedPaddleSupportedCountries(fetchedConfig?.paddleSupportedCountries)
+    }
+
+    static func normalizedPaddleSupportedCountries(_ raw: [String]?) -> Set<String> {
+        guard let raw, !raw.isEmpty else { return ["US"] }
+        let normalized = Set(
+            raw.compactMap { entry -> String? in
+                let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                guard trimmed.count == 2,
+                      trimmed.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) else {
+                    return nil
+                }
+                return trimmed
+            }
+        )
+        return normalized.isEmpty ? ["US"] : normalized
+    }
+
+    /// Set just `paddleSupportedCountries` for testing, preserving any injected config.
+    /// Accessible via @testable import; cleared by `reset()`.
+    func setPaddleSupportedCountriesForTesting(_ countries: [String]?) {
+        var config = fetchedConfig ?? HeliumFetchedConfig(
+            triggerToPaywalls: [:],
+            segmentBrowserWriteKey: "",
+            segmentAnalyticsEndpoint: "",
+            fetchedConfigID: UUID()
+        )
+        config.paddleSupportedCountries = countries
+        self.fetchedConfig = config
+    }
+
     // MARK: - Preview Control Panel
 
     static let HELIUM_PREVIEW_TRIGGER = "helium_preview_trigger"
