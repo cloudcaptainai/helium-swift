@@ -350,6 +350,7 @@ enum WebCheckoutError: LocalizedError {
     case californiaBuyerBlocked(postalCode: String)
     case nonUSBuyerBlocked(countryCode: String?)
     case paddlePrefetchNotReady(priceIds: [String])
+    case externalPurchaseNotEligible(storeCountryCode: String?, reason: ExternalPurchaseIneligibilityReason)
 
     var errorDescription: String? {
         switch self {
@@ -374,6 +375,9 @@ enum WebCheckoutError: LocalizedError {
             return "Paddle checkout is not available in this country\(country)."
         case .paddlePrefetchNotReady(let priceIds):
             return "Paddle prefetch did not complete successfully for offered priceIds: \(priceIds.joined(separator: ", "))."
+        case .externalPurchaseNotEligible(let storeCountryCode, let reason):
+            let country = storeCountryCode.map { " (storefront \($0))" } ?? ""
+            return "External purchase link-out is not eligible\(country): \(reason.rawValue)."
         }
     }
 
@@ -390,6 +394,7 @@ enum WebCheckoutError: LocalizedError {
         case .californiaBuyerBlocked: return "californiaBuyerBlocked"
         case .nonUSBuyerBlocked: return "nonUSBuyerBlocked"
         case .paddlePrefetchNotReady: return "paddlePrefetchNotReady"
+        case .externalPurchaseNotEligible: return "externalPurchaseNotEligible"
         }
     }
 }

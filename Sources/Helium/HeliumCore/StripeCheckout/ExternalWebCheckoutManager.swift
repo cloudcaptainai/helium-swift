@@ -21,11 +21,14 @@ enum WebCheckoutOutcome {
     /// Pre-checkout entitlement check found the user already owns the product;
     /// browser was not opened and the flow is fully resolved.
     case preCheckResolved
+    /// User cancelled Apple's EU external purchase disclosure sheet; browser was not opened.
+    case cancelled
 
     var transactionStatus: HeliumPaywallTransactionStatus {
         switch self {
         case .opened: return .pending
         case .preCheckResolved: return .restored
+        case .cancelled: return .cancelled
         }
     }
 }
@@ -35,6 +38,7 @@ public class ExternalWebCheckoutManager: NSObject {
 
     let provider: PaymentProviderConfig
     private let entitlementsSource: HeliumPaymentEntitlementsSource
+    private let externalPurchaseLinkManager: ExternalPurchaseLinkManager
 
     // Checkout state
     private var isShowingInAppBrowser = false
@@ -53,9 +57,14 @@ public class ExternalWebCheckoutManager: NSObject {
     // different paywall session and products, so track per session to be safer.
     private var activeCheckoutObservations: [String: CheckoutObservation] = [:]
 
-    init(provider: PaymentProviderConfig, entitlementsSource: HeliumPaymentEntitlementsSource) {
+    init(
+        provider: PaymentProviderConfig,
+        entitlementsSource: HeliumPaymentEntitlementsSource,
+        externalPurchaseLinkManager: ExternalPurchaseLinkManager = .shared
+    ) {
         self.provider = provider
         self.entitlementsSource = entitlementsSource
+        self.externalPurchaseLinkManager = externalPurchaseLinkManager
         super.init()
     }
 
@@ -216,6 +225,60 @@ public class ExternalWebCheckoutManager: NSObject {
             )
         }
 
+        let browserStyle = resolvedBrowserStyle(for: paywallSession)
+        let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: browserStyle)
+        let externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
+            browserStyle: browserStyle,
+            isPreviewRun: HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
+        )
+        let externalPurchaseTokens: ExternalPurchaseTokens?
+        switch externalPurchaseAuth {
+        case .notRequired:
+            externalPurchaseTokens = nil
+        case .cancelled:
+            HeliumObservabilityManager.shared.track(
+                ExternalPurchaseNoticeResolved(
+                    provider: provider.providerSlug,
+                    noticeStyle: noticeStyle.rawValue,
+                    outcome: .cancelled,
+                    ineligibilityReason: nil,
+                    hasAcquisitionToken: false,
+                    hasServicesToken: false
+                ),
+                scope: paywallSession.observabilityScope
+            )
+            return .cancelled
+        case .ineligible(let storeCountryCode, let reason):
+            HeliumObservabilityManager.shared.track(
+                ExternalPurchaseNoticeResolved(
+                    provider: provider.providerSlug,
+                    noticeStyle: noticeStyle.rawValue,
+                    outcome: .ineligible,
+                    ineligibilityReason: reason.rawValue,
+                    hasAcquisitionToken: false,
+                    hasServicesToken: false
+                ),
+                scope: paywallSession.observabilityScope
+            )
+            throw WebCheckoutError.externalPurchaseNotEligible(
+                storeCountryCode: storeCountryCode,
+                reason: reason
+            )
+        case .continued(let tokens):
+            externalPurchaseTokens = tokens.isEmpty ? nil : tokens
+            HeliumObservabilityManager.shared.track(
+                ExternalPurchaseNoticeResolved(
+                    provider: provider.providerSlug,
+                    noticeStyle: noticeStyle.rawValue,
+                    outcome: .continued,
+                    ineligibilityReason: nil,
+                    hasAcquisitionToken: tokens.acquisition != nil,
+                    hasServicesToken: tokens.services != nil
+                ),
+                scope: paywallSession.observabilityScope
+            )
+        }
+
         let analyticsData = try JSONEncoder().encode(loggedEvent)
         let analytics = try JSONSerialization.jsonObject(with: analyticsData) as? [String: Any] ?? [:]
         let secondTry = readySecondTry(paywallSession: paywallSession, entitledBefore: entitledBefore, analytics: analytics)
@@ -232,7 +295,8 @@ public class ExternalWebCheckoutManager: NSObject {
             paddleAlreadyEntitled: paddleAlreadyEntitledDict,
             paywallTraits: paywallTraits,
             webSecondTryConfig: secondTry.map { $0.context },
-            analytics: analytics
+            analytics: analytics,
+            externalPurchaseTokens: externalPurchaseTokens
         )
 
         return try await openEnrichedCheckoutURL(enrichedURL, entitledProductIdsBeforeCheckout: entitledBefore, paywallSession: paywallSession, secondTry: secondTry?.config)
@@ -449,7 +513,8 @@ public class ExternalWebCheckoutManager: NSObject {
         webSecondTryConfig: [String: Any]? = nil,
         analytics: [String: Any]? = nil,
         preferredLanguages: [String] = Locale.preferredLanguages,
-        storeCountryCode: String? = AppStoreCountryHelper.shared.getStoreCountryCode()
+        storeCountryCode: String? = AppStoreCountryHelper.shared.getStoreCountryCode(),
+        externalPurchaseTokens: ExternalPurchaseTokens? = nil
     ) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw WebCheckoutError.invalidBaseURLForComponents
@@ -501,6 +566,9 @@ public class ExternalWebCheckoutManager: NSObject {
             .uppercased(),
            !normalizedCountry.isEmpty {
             ctx["countryCode"] = normalizedCountry
+        }
+        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
+            ctx["externalPurchaseTokens"] = tokenDict
         }
 
         // Emit the exact traits the in-app paywall injected (frozen at display time), so a

@@ -270,7 +270,34 @@ struct PaddlePrefetchAwaitResolved: HeliumObservabilityEvent {
 // MARK: - Web checkout flow
 
 enum WebCheckoutFlowOutcomeKind: String {
-    case opened, preCheckResolved, error
+    case opened, preCheckResolved, cancelled, error
+}
+
+enum ExternalPurchaseNoticeOutcomeKind: String {
+    case continued, cancelled, ineligible
+}
+
+struct ExternalPurchaseNoticeResolved: HeliumObservabilityEvent {
+    let provider: String
+    let noticeStyle: String
+    let outcome: ExternalPurchaseNoticeOutcomeKind
+    let ineligibilityReason: String?
+    let hasAcquisitionToken: Bool
+    let hasServicesToken: Bool
+
+    var name: String { "external_purchase_notice_resolved" }
+    var tags: Set<HeliumObservabilityTag> { [.webCheckout] }
+    var properties: [String: Any] {
+        var p: [String: Any] = [
+            "provider": provider,
+            "noticeStyle": noticeStyle,
+            "outcome": outcome.rawValue,
+            "hasAcquisitionToken": hasAcquisitionToken,
+            "hasServicesToken": hasServicesToken,
+        ]
+        if let ineligibilityReason { p["ineligibilityReason"] = ineligibilityReason }
+        return p
+    }
 }
 
 struct WebCheckoutFlowStarted: HeliumObservabilityEvent {
