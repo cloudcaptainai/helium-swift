@@ -909,7 +909,7 @@ public class HeliumConfig {
     public var inAppWebCheckoutLoadingCover: InAppWebCheckoutLoadingCover = .standard
 
     /// Which External Web Checkout payment processors are enabled. Empty means disabled.
-    private(set) var webCheckoutProcessors: WebCheckoutProcessors = []
+    @HeliumAtomic private(set) var webCheckoutProcessors: WebCheckoutProcessors = []
 
     /// True if any External Web Checkout payment processor is enabled.
     var webCheckoutEnabled: Bool { !webCheckoutProcessors.isEmpty }
