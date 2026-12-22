@@ -1044,15 +1044,18 @@ public class ExternalWebCheckoutManager: NSObject {
 
     func updateCustomerMetadata() async throws -> UpdateCustomerMetadataResponse {
         var body = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: provider)
+        let sentUserId = body["userId"] as? String
         body["metadata"] = [
-            "userId": body["userId"] as? String ?? "",
+            "userId": sentUserId ?? "",
             "rcUserId": body["rcUserId"] as? String ?? "",
             "heliumPersistentId": body["heliumPersistentId"] as? String ?? "",
             "appTransactionId": body["appTransactionId"] as? String ?? ""
         ]
 
         let response: UpdateCustomerMetadataResponse = try await HeliumPaymentAPIClient.shared.post(provider.updateCustomerMetadataPath, body: body)
-        if let customerId = response.customerId, provider.getCustomerId() == nil {
+        if let customerId = response.customerId,
+           HeliumIdentityManager.shared.getResolvedUserId() == sentUserId,
+           provider.getCustomerId() == nil {
             provider.setCustomerId(customerId)
         }
         return response
