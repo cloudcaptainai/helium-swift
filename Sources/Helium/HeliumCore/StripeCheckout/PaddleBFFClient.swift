@@ -81,9 +81,9 @@ final class PaddleBFFClient {
 
         let (data, response) = try await urlSession.data(for: request)
         let httpResponse = response as? HTTPURLResponse
-        let statusCode = httpResponse?.statusCode ?? 0
 
-        guard 200..<300 ~= statusCode else {
+        guard let httpResponse, 200..<300 ~= httpResponse.statusCode else {
+            let statusCode = httpResponse?.statusCode ?? 0
             let raw = String(data: data, encoding: .utf8) ?? ""
             throw PaddleBFFError.requestFailed(statusCode: statusCode, rawBody: raw)
         }
@@ -93,7 +93,7 @@ final class PaddleBFFClient {
             rawBody: data,
             checkoutId: envelope.data.id,
             transactionId: envelope.data.transactionId,
-            paddleCheckoutContext: httpResponse?.value(forHTTPHeaderField: "Paddle-Checkout-Context"),
+            paddleCheckoutContext: httpResponse.value(forHTTPHeaderField: "Paddle-Checkout-Context"),
             sandbox: Self.isSandboxClientToken(paddleClientToken)
         )
     }
