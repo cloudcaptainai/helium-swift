@@ -189,6 +189,8 @@ final class PaddleBFFClientTests: XCTestCase {
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["pt-BR"]), "pt-BR")
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["pt-PT"]), "pt")
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hans-CN"]), "zh-Hans")
+        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hans-HK"]), "zh-Hans")
+        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hant-CN"]), "zh-TW")
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hant-TW"]), "zh-TW")
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-HK"]), "zh-TW")
         XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["ar-SA"]), "ar")

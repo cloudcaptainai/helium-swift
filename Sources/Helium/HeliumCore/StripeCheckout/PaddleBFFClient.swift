@@ -126,8 +126,11 @@ final class PaddleBFFClient {
 
         switch lang {
         case "zh":
-            let traditionalTags: Set<String> = ["hant", "tw", "hk", "mo"]
-            return subtags.dropFirst().contains(where: { traditionalTags.contains($0) })
+            let remainder = subtags.dropFirst()
+            if remainder.contains("hans") { return "zh-Hans" }
+            if remainder.contains("hant") { return "zh-TW" }
+            let traditionalRegions: Set<String> = ["tw", "hk", "mo"]
+            return remainder.contains(where: { traditionalRegions.contains($0) })
                 ? "zh-TW"
                 : "zh-Hans"
         case "pt":
