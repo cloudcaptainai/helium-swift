@@ -129,12 +129,12 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     static let acquisitionTokenType = "ACQUISITION"
     static let servicesTokenType = "SERVICES"
 
-    /// ISO 3166-1 alpha-2 country codes for EU/EEA App Store storefronts subject to
-    /// Apple's EU External Purchase Link rules.
+    /// ISO 3166-1 alpha-2 country codes for the 27 EU member state App Store storefronts
+    /// covered by Apple's EU External Purchase Link entitlement.
     static let euStorefrontCountryCodes: Set<String> = [
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
-        "DE", "GR", "HU", "IS", "IE", "IT", "LI", "LV", "LT", "LU",
-        "MT", "NL", "NO", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
+        "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+        "PL", "PT", "RO", "SK", "SI", "ES", "SE",
     ]
 
     private let provider: ExternalPurchaseCustomLinkProviding

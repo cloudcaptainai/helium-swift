@@ -5,21 +5,21 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
     // MARK: - Storefront detection
 
-    func testIsEUStorefront_recognizesEUAndEEACodesCaseInsensitively() {
+    func testIsEUStorefront_recognizesEU27CodesCaseInsensitively() {
         let expectedEU = [
             "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
-            "DE", "GR", "HU", "IS", "IE", "IT", "LI", "LV", "LT", "LU",
-            "MT", "NL", "NO", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
+            "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+            "PL", "PT", "RO", "SK", "SI", "ES", "SE",
         ]
         for code in expectedEU {
-            XCTAssertTrue(ExternalPurchaseLinkManager.isEUStorefront(code), "Expected \(code) to be EU/EEA")
-            XCTAssertTrue(ExternalPurchaseLinkManager.isEUStorefront(" \(code.lowercased()) "), "Expected trimmed \(code.lowercased()) to be EU/EEA")
+            XCTAssertTrue(ExternalPurchaseLinkManager.isEUStorefront(code), "Expected \(code) to be EU")
+            XCTAssertTrue(ExternalPurchaseLinkManager.isEUStorefront(" \(code.lowercased()) "), "Expected trimmed \(code.lowercased()) to be EU")
         }
     }
 
     func testIsEUStorefront_rejectsNonEUCodesAndEmptyValues() {
-        for code in ["US", "GB", "CH", "CA", "JP", "AU", "", "   "] {
-            XCTAssertFalse(ExternalPurchaseLinkManager.isEUStorefront(code), "Expected \(code) not to be EU/EEA")
+        for code in ["US", "GB", "CH", "IS", "LI", "NO", "CA", "JP", "AU", "", "   "] {
+            XCTAssertFalse(ExternalPurchaseLinkManager.isEUStorefront(code), "Expected \(code) not to be EU")
         }
         XCTAssertFalse(ExternalPurchaseLinkManager.isEUStorefront(nil))
     }
