@@ -66,4 +66,16 @@ final class HeliumFeatureFlagsTests: XCTestCase {
         )
         XCTAssertFalse(HeliumFeatureFlags.empty.isEnabled(.a2wAlreadyOwnedAllWebProducts))
     }
+
+    func testPaddleEuPrefetchEnabledFlagParsesAndDefaultsOff() {
+        XCTAssertTrue(
+            HeliumFeatureFlags.from(JSON(["paddleEuPrefetchEnabled": true]))
+                .isEnabled(.paddleEuPrefetchEnabled)
+        )
+        XCTAssertFalse(
+            HeliumFeatureFlags.from(JSON(["paddleEuPrefetchEnabled": false]))
+                .isEnabled(.paddleEuPrefetchEnabled)
+        )
+        XCTAssertFalse(HeliumFeatureFlags.empty.isEnabled(.paddleEuPrefetchEnabled))
+    }
 }

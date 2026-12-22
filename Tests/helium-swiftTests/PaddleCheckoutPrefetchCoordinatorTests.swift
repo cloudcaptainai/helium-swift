@@ -764,6 +764,93 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         XCTAssertNil(nullBlocked.countryCode)
     }
 
+    func testAwaitOutcome_blocksEUCountryByDefault_whenEuPrefetchFlagOff() async throws {
+        for (priceId, countryCode) in [
+            ("pri_de_off", "DE"),
+            ("pri_fr_off", "FR"),
+            ("pri_no_off", "NO"),
+        ] {
+            let body = try bffBody(
+                checkoutId: "che_\(priceId)",
+                transactionId: "txn_country",
+                countryCode: countryCode
+            )
+            let outcome = await prefetchOutcome(body: body, priceId: priceId)
+            guard case .failed(let error) = outcome else {
+                XCTFail("\(countryCode) must be blocked when paddleEuPrefetchEnabled is off; got \(outcome)")
+                continue
+            }
+            XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
+        }
+    }
+
+    func testAwaitOutcome_allowsUSAndEUEEAAndBlocksOtherCountries_whenEuPrefetchFlagOn() async throws {
+        HeliumFetchedConfigManager.shared.setFeatureFlagsForTesting(JSON(["paddleEuPrefetchEnabled": true]))
+
+        for (priceId, countryCode, shouldPass) in [
+            ("pri_us_on", "US", true),
+            ("pri_de_on", " de ", true),
+            ("pri_fr_on", "FR", true),
+            ("pri_pl_on", "PL", true),
+            ("pri_no_on", "NO", true),
+            ("pri_is_on", "IS", true),
+            ("pri_li_on", "LI", true),
+            ("pri_mx_on", "MX", false),
+            ("pri_br_on", "BR", false),
+            ("pri_jp_on", "JP", false),
+        ] {
+            let body = try bffBody(
+                checkoutId: "che_\(priceId)",
+                transactionId: "txn_country",
+                countryCode: countryCode
+            )
+            let outcome = await prefetchOutcome(body: body, priceId: priceId)
+            if shouldPass {
+                guard case .ready = outcome else {
+                    XCTFail("\(countryCode) must be allowed when paddleEuPrefetchEnabled is on; got \(outcome)")
+                    continue
+                }
+            } else {
+                guard case .failed(let error) = outcome else {
+                    XCTFail("\(countryCode) must be blocked even when paddleEuPrefetchEnabled is on; got \(outcome)")
+                    continue
+                }
+                XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
+            }
+        }
+
+        let missingBody = try bffBody(
+            checkoutId: "che_missing_on",
+            transactionId: "txn_country",
+            includesCountryCode: false
+        )
+        let missingOutcome = await prefetchOutcome(body: missingBody, priceId: "pri_missing_on")
+        guard case .failed(let missingError) = missingOutcome else {
+            XCTFail("Missing country must still be blocked when paddleEuPrefetchEnabled is on; got \(missingOutcome)")
+            return
+        }
+        XCTAssertNil((missingError as? PaddleNonUSBuyerBlocked)?.countryCode)
+    }
+
+    func testIsEligibleBuyerCountry_coversEUEEAAllowlist() {
+        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("US", euEnabled: false))
+        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("US", euEnabled: true))
+        XCTAssertFalse(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(nil, euEnabled: true))
+        XCTAssertFalse(PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry("MX", euEnabled: true))
+
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.euEEACountryCodes.count, 30)
+        for code in PaddleCheckoutPrefetchCoordinator.euEEACountryCodes {
+            XCTAssertFalse(
+                PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(code, euEnabled: false),
+                "\(code) must be rejected when euEnabled is false"
+            )
+            XCTAssertTrue(
+                PaddleCheckoutPrefetchCoordinator.isEligibleBuyerCountry(code, euEnabled: true),
+                "\(code) must be allowed when euEnabled is true"
+            )
+        }
+    }
+
     func testAwaitOutcome_previewRunAllowsNonUSCountry() async throws {
         setPreviewPurchaseMode(.simulated)
         let nonUSBody = try bffBody(
