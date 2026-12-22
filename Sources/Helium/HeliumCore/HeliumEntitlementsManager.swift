@@ -231,7 +231,7 @@ actor HeliumEntitlementsManager {
     /// and loading entitlements during initialization.
     func configure() async {
         guard !isConfigured else {
-            await refreshEnabledWebEntitlementsIfMissing()
+            Task { await refreshEnabledWebEntitlementsIfMissing() }
             return
         }
         isConfigured = true
@@ -241,10 +241,13 @@ actor HeliumEntitlementsManager {
         await loadEntitlementsIfNeeded()
 
         let processors = Helium.config.webCheckoutProcessors
-        for source in enabledWebEntitlementsSources {
+        let enabledSources = enabledWebEntitlementsSources
+        for source in enabledSources {
             source.configure(refresh: false)
         }
-        Task { await refreshEnabledWebEntitlementsIfMissing() }
+        if !enabledSources.isEmpty {
+            Task { await refreshEnabledWebEntitlementsIfMissing() }
+        }
         if !processors.contains(.paddle), HeliumIdentityManager.shared.getPaddleCustomerId() != nil {
             paddleEntitlementsSource.configure()
         }

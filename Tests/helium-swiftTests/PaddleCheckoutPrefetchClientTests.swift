@@ -21,6 +21,8 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
     }
 
     override func tearDown() {
+        Helium.config.disableExternalWebCheckout()
+        Helium.resetHelium(clearUserTraits: false)
         MockURLProtocol.reset()
         URLProtocol.unregisterClass(MockURLProtocol.self)
         Helium.lastApiKeyUsed = nil
@@ -590,8 +592,6 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             identity.setCustomUserId(previousUserId)
             paddle.clearEntitlements()
             stripe.clearEntitlements()
-            Helium.config.disableExternalWebCheckout()
-            Helium.resetHelium()
         }
 
         let unexpectedRequest = expectation(description: "No payment entitlement requests during logout")
@@ -638,8 +638,6 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             identity.setCustomUserId(previousUserId)
             paddle.clearEntitlements()
             stripe.clearEntitlements()
-            Helium.config.disableExternalWebCheckout()
-            Helium.resetHelium()
         }
 
         stubPaymentEntitlementChecks()
@@ -677,7 +675,6 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             identity.setCustomUserId(previousUserId)
             paddle.clearEntitlements()
             stripe.clearEntitlements()
-            Helium.config.disableExternalWebCheckout()
         }
 
         stubPaymentEntitlementChecks()
@@ -724,9 +721,12 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
         let previousPaddleCustomerId = identity.getPaddleCustomerId()
         let previousStripeCustomerId = identity.getStripeCustomerId()
         let previousAPIEndpoint = Helium.config.customAPIEndpoint
+        let previousWebCheckoutAccountLocked = Helium.testing.webCheckoutAccountLocked
         let manager = HeliumEntitlementsManager.shared
         let paddle = manager.paddleEntitlementsSource
         let stripe = manager.stripeEntitlementsSource
+        let wasPaddleConfigured = paddle.isConfigured
+        let wasStripeConfigured = stripe.isConfigured
         HeliumAnalyticsManager.shared.disableAnalyticsForTesting()
         Helium.resetHelium()
         Helium.config.disableExternalWebCheckout()
@@ -734,15 +734,19 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
         identity.setPaddleCustomerId(nil)
         identity.setStripeCustomerId(nil)
         defer {
-            Helium.resetHelium()
             Helium.config.disableExternalWebCheckout()
             Helium.config.customAPIEndpoint = previousAPIEndpoint
+            Helium.testing.webCheckoutAccountLocked = previousWebCheckoutAccountLocked
             manager.clearWebEntitlements()
+            paddle.setConfiguredForTesting(wasPaddleConfigured)
+            stripe.setConfiguredForTesting(wasStripeConfigured)
             identity.setCustomUserId(previousUserId)
             identity.setPaddleCustomerId(previousPaddleCustomerId)
             identity.setStripeCustomerId(previousStripeCustomerId)
         }
 
+        // Avoid leaving a config download observer registered for the next test.
+        injectConfig(makeTestConfig(triggers: [:]))
         await manager.configure()
         identity.setCustomUserId("test-user")
         paddle.didCompletePurchase(productId: "paddle-test", priceId: nil, subscriptionExpiresAt: nil)

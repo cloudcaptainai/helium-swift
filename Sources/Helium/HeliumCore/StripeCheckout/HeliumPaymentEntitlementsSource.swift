@@ -39,6 +39,11 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
 
     private var _isConfigured = false
     var isConfigured: Bool { lock.withLock { _isConfigured } }
+
+    func setConfiguredForTesting(_ isConfigured: Bool) {
+        lock.withLock { _isConfigured = isConfigured }
+    }
+
     func configure(refresh: Bool = true) {
         guard prepareConfiguration() else { return }
         if refresh {
