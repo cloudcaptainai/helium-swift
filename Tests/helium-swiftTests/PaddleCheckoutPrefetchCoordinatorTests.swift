@@ -1496,13 +1496,17 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             transactionId: "txn_test", paddleCustomerId: "ctm_x", isKnownCustomer: true, requestId: "req_test")
         let paddle = PaddleTransactionCheckoutResult(
             rawBody: try paddleResponseFixtureWithCruft(),
-            checkoutId: "che_x", transactionId: "txn_test")
+            checkoutId: "che_x",
+            transactionId: "txn_test",
+            paddleCheckoutContext: "signed-context-value"
+        )
 
         let map = try XCTUnwrap(
             PaddleCheckoutPrefetchCoordinator.encodeBootstrapsToCtx(
                 outcomesByPriceId: ["pri_x": .ready(bandit: bandit, paddle: paddle)])
         )
         let bootstrap = try XCTUnwrap(map["pri_x"] as? [String: Any])
+        XCTAssertEqual(bootstrap["paddleCheckoutContext"] as? String, "signed-context-value")
         let response = try XCTUnwrap(bootstrap["paddleCheckoutResponse"] as? [String: Any])
         let data = try XCTUnwrap(response["data"] as? [String: Any])
 
