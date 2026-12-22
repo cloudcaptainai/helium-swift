@@ -145,6 +145,10 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     init(
         provider: ExternalPurchaseCustomLinkProviding = StoreKitExternalPurchaseCustomLinkProvider(),
         storeCountryCodeProvider: @escaping @Sendable () async -> String? = {
+            if let storefront = await Storefront.current,
+               let alpha2 = convertAlpha3ToAlpha2(storefront.countryCode) {
+                return alpha2
+            }
             await AppStoreCountryHelper.shared.fetchStoreCountryCode()
             return AppStoreCountryHelper.shared.getStoreCountryCode()
         }
