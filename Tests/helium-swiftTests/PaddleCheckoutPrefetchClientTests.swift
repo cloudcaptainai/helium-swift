@@ -564,7 +564,7 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
         stubPaymentEntitlementChecks()
         let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             paddle.hasEntitlementsSnapshot && stripe.hasEntitlementsSnapshot
-        })
+        }, object: nil)
         Helium.identify.userId = nil
         guard await XCTWaiter.fulfillment(of: [refreshed], timeout: 2) == .completed else {
             XCTFail("Expected both payment entitlement snapshots to refresh")
