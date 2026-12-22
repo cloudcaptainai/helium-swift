@@ -528,6 +528,94 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
         XCTAssertEqual(stripeBody["environment"] as? String, expected)
     }
 
+    func testBaseRequestBody_sendsCustomUserIdFlagForEveryProvider() throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        defer { identity.setCustomUserId(previousUserId) }
+
+        for userId in [nil, "test-user"] as [String?] {
+            identity.setCustomUserId(userId)
+            for provider in [PaymentProviderConfig.paddle, .stripe] {
+                let body = try client.baseRequestBody(provider: provider)
+                XCTAssertEqual(body["hasCustomUserId"] as? Bool, userId != nil)
+            }
+        }
+    }
+
+    @MainActor
+    func testLogOutRefreshesPaymentEntitlementsInProcessorOrder() async throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let paddle = HeliumEntitlementsManager.shared.paddleEntitlementsSource
+        let stripe = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        paddle.clearEntitlements()
+        stripe.clearEntitlements()
+        identity.setCustomUserId("test-user")
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout", paymentProcessors: .all)
+        Helium.shared.markInitializedForTesting()
+        defer {
+            identity.setCustomUserId(previousUserId)
+            paddle.clearEntitlements()
+            stripe.clearEntitlements()
+            Helium.config.disableExternalWebCheckout()
+            Helium.resetHelium()
+        }
+
+        stubPaymentEntitlementChecks()
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            paddle.hasEntitlementsSnapshot && stripe.hasEntitlementsSnapshot
+        })
+        Helium.identify.userId = nil
+        guard await XCTWaiter.fulfillment(of: [refreshed], timeout: 2) == .completed else {
+            XCTFail("Expected both payment entitlement snapshots to refresh")
+            return
+        }
+
+        let requests = MockURLProtocol.capturedRequests
+        XCTAssertEqual(requests.compactMap { $0.url?.path.components(separatedBy: "/").suffix(2).joined(separator: "/") }, [
+            "paddle/check-entitlement",
+            "stripe/check-entitlement",
+        ])
+        for request in requests {
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(body["hasCustomUserId"] as? Bool, false)
+        }
+    }
+
+    @MainActor
+    func testResetWithClearUserIdDiscardsPreviousPaymentEntitlementSnapshot() async {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let stripe = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        identity.setCustomUserId("test-user")
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout", paymentProcessors: .stripe)
+        Helium.shared.markInitializedForTesting()
+        defer {
+            identity.setCustomUserId(previousUserId)
+            stripe.clearEntitlements()
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        stubPaymentEntitlementChecks()
+        await stripe.refreshEntitlements()
+        XCTAssertTrue(stripe.hasEntitlementsSnapshot)
+
+        Helium.resetHelium()
+        XCTAssertTrue(stripe.hasEntitlementsSnapshot)
+        Helium.resetHelium(clearUserId: true)
+        XCTAssertFalse(stripe.hasEntitlementsSnapshot)
+        XCTAssertNil(identity.getCustomUserId())
+    }
+
+    private func stubPaymentEntitlementChecks() {
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (response, Data(#"{"hasActiveEntitlement":false,"subscriptions":[]}"#.utf8))
+        }
+    }
+
     // MARK: - createPaddleTransactionForPaywall discountId forwarding
 
     func testCreatePaddleTransactionForPaywall_includesDiscountIdWhenProvided() async throws {

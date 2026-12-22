@@ -414,6 +414,7 @@ public class Helium {
                 ExperimentAllocationTracker.shared.reset()
             }
             
+            let didClearUserId = clearUserId && HeliumIdentityManager.shared.getCustomUserId() != nil
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
             
             if clearHeliumEventListeners {
@@ -422,10 +423,17 @@ public class Helium {
             
             Helium.shared.reset()
             
-            // NOTE - not clearing entitlements nor products cache nor transactions caches nor cached bundles
+            if didClearUserId {
+                HeliumIdentify.configuredWebEntitlementsSources().forEach { $0.clearEntitlements() }
+            }
+
+            // Preserve StoreKit entitlements and the product, transaction, and bundle caches.
             
             if autoInitialize, let apiKey = Helium.lastApiKeyUsed {
                 Helium.shared.initialize(apiKey: apiKey)
+                if didClearUserId {
+                    HeliumIdentify.refreshWebEntitlementsAfterLogout()
+                }
             }
             
             onComplete?()
@@ -675,6 +683,9 @@ public class HeliumIdentify {
                 return
             }
             HeliumIdentityManager.shared.setCustomUserId(newValue)
+            if newValue == nil && userIdChanged {
+                Self.refreshWebEntitlementsAfterLogout()
+            }
             if newValue != nil && userIdChanged {
                 HeliumAnalyticsManager.shared.identify()
                 
@@ -699,6 +710,29 @@ public class HeliumIdentify {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fileprivate static func configuredWebEntitlementsSources() -> [HeliumPaymentEntitlementsSource] {
+        let processors = Helium.config.webCheckoutProcessors
+        var sources: [HeliumPaymentEntitlementsSource] = []
+        if processors.contains(.paddle) {
+            sources.append(HeliumEntitlementsManager.shared.paddleEntitlementsSource)
+        }
+        if processors.contains(.stripe) {
+            sources.append(HeliumEntitlementsManager.shared.stripeEntitlementsSource)
+        }
+        return sources
+    }
+
+    fileprivate static func refreshWebEntitlementsAfterLogout() {
+        guard Helium.config.webCheckoutEnabled, Helium.shared.isInitialized() else { return }
+        let sources = configuredWebEntitlementsSources()
+        Task {
+            for source in sources {
+                guard Helium.shared.isInitialized(), HeliumIdentityManager.shared.getCustomUserId() == nil else { return }
+                await source.refreshEntitlements()
             }
         }
     }

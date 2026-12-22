@@ -71,6 +71,7 @@ public class HeliumPaymentAPIClient {
             "apiKey": apiKey,
             "heliumPersistentId": HeliumIdentityManager.shared.getHeliumPersistentId(),
             "userId": HeliumIdentityManager.shared.getResolvedUserId(),
+            "hasCustomUserId": HeliumIdentityManager.shared.hasCustomUserId(),
             "environment": AppReceiptsHelper.shared.getEnvironment()
         ]
         var applicationInfo: [String: Any] = [
