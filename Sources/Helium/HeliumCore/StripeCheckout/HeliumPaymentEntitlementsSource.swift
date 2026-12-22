@@ -39,15 +39,26 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
 
     private var _isConfigured = false
     var isConfigured: Bool { lock.withLock { _isConfigured } }
-    func configure() {
-        let shouldConfigure: Bool = lock.withLock {
+    func configure(refresh: Bool = true) {
+        guard prepareConfiguration() else { return }
+        if refresh {
+            Task { await fetchFromServer() }
+        }
+    }
+
+    func configureAndRefreshIfMissing() async {
+        if prepareConfiguration() || !hasEntitlementsSnapshot {
+            await fetchFromServer()
+        }
+    }
+
+    private func prepareConfiguration() -> Bool {
+        lock.withLock {
             guard !_isConfigured else { return false }
             _isConfigured = true
+            loadPersistedDataLocked()
             return true
         }
-        guard shouldConfigure else { return }
-        loadPersistedData()
-        Task { await fetchFromServer() }
     }
 
     // MARK: - ThirdPartyEntitlementsSource
@@ -128,8 +139,8 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
                 refreshAfter: Date().addingTimeInterval(Self.cacheTTL)
             )
             persisted = products
+            persistDataLocked()
         }
-        persistData()
     }
 
     /// Marks the cache stale so the next read triggers a refresh. Keeps current
@@ -151,9 +162,9 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
             currentFetchTask = nil
             cached = nil
             persisted = nil
-        }
-        if let fileURL = persistenceFileURL {
-            try? FileManager.default.removeItem(at: fileURL)
+            if let fileURL = persistenceFileURL {
+                try? FileManager.default.removeItem(at: fileURL)
+            }
         }
     }
 
@@ -215,13 +226,8 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
     private func performFetch() async {
         do {
             let body = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: provider)
+            guard let resolvedUserIdAtRequestStart = body["userId"] as? String else { return }
             let response: PaymentEntitlementResponse = try await HeliumPaymentAPIClient.shared.post(provider.checkEntitlementPath, body: body)
-
-            guard !Task.isCancelled else { return }
-
-            if let customerId = response.customerId, !customerId.isEmpty {
-                provider.setCustomerId(customerId)
-            }
 
             let activeSubscriptions = response.subscriptions.filter { $0.isActive }
 
@@ -232,14 +238,19 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
             }
 
             lock.withLock {
+                guard !Task.isCancelled,
+                      HeliumIdentityManager.shared.getResolvedUserId() == resolvedUserIdAtRequestStart else { return }
+                if let customerId = response.customerId, !customerId.isEmpty {
+                    provider.setCustomerId(customerId)
+                }
                 cached = CachedSnapshot(
                     products: productEntitlements,
                     introOfferEligible: response.introOfferEligibility?.introOfferEligible,
                     refreshAfter: Date().addingTimeInterval(Self.cacheTTL)
                 )
                 persisted = productEntitlements
+                persistDataLocked()
             }
-            persistData()
         } catch {
             // Silently fail — cached/persisted data remains available
         }
@@ -251,7 +262,7 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         heliumAppSupportDirectory?.appendingPathComponent(provider.entitlementsPersistenceFileName)
     }
 
-    private func loadPersistedData() {
+    private func loadPersistedDataLocked() {
         guard let fileURL = persistenceFileURL,
               let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode(PersistedPaymentEntitlements.self, from: data) else {
@@ -260,19 +271,13 @@ open class HeliumPaymentEntitlementsSource: ThirdPartyEntitlementsSource, @unche
         let active = decoded.products.filter { $0.isActive }
         // Saved subscriptions that have all expired may have renewed since, so wait for a lookup.
         let allSavedExpired = active.isEmpty && !decoded.products.isEmpty
-        lock.withLock {
-            persisted = allSavedExpired ? nil : active
-        }
+        persisted = allSavedExpired ? nil : active
     }
 
-    private func persistData() {
+    private func persistDataLocked() {
         guard let fileURL = persistenceFileURL else { return }
-
-        let encoded: Data? = lock.withLock {
-            let snapshot = PersistedPaymentEntitlements(products: persistedProducts)
-            return try? JSONEncoder().encode(snapshot)
-        }
-        guard let encoded else { return }
+        let snapshot = PersistedPaymentEntitlements(products: persistedProducts)
+        guard let encoded = try? JSONEncoder().encode(snapshot) else { return }
 
         do {
             let directory = fileURL.deletingLastPathComponent()

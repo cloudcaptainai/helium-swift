@@ -542,6 +542,87 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
         }
     }
 
+    func testEntitlementFetchDiscardsResponseForPreviousResolvedUserId() async throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let previousCustomerId = identity.getStripeCustomerId()
+        let stripe = StripeEntitlementsSource()
+        stripe.clearEntitlements()
+        defer {
+            identity.setCustomUserId(previousUserId)
+            identity.setStripeCustomerId(previousCustomerId)
+            stripe.clearEntitlements()
+        }
+
+        for changesUser in [true, false] {
+            identity.setCustomUserId("request-user")
+            identity.setStripeCustomerId(nil)
+            MockURLProtocol.requestHandler = { request in
+                let url = try XCTUnwrap(request.url)
+                let data = try XCTUnwrap(request.httpBody)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(body["userId"] as? String, "request-user")
+                if changesUser {
+                    identity.setCustomUserId("new-user")
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (response, Data(#"{"hasActiveEntitlement":false,"subscriptions":[],"customerId":"cus_test"}"#.utf8))
+            }
+
+            await stripe.refreshEntitlements()
+
+            XCTAssertEqual(stripe.hasKnownEntitlements, !changesUser)
+            XCTAssertEqual(identity.getStripeCustomerId(), changesUser ? nil : "cus_test")
+        }
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
+    }
+
+    @MainActor
+    func testLogOutClearsBothPaymentSnapshotsWithoutRefreshingWhenUninitializedOrDisabled() async throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let paddle = HeliumEntitlementsManager.shared.paddleEntitlementsSource
+        let stripe = HeliumEntitlementsManager.shared.stripeEntitlementsSource
+        let directory = try XCTUnwrap(heliumAppSupportDirectory)
+        let files = [paddle.provider, stripe.provider].map { directory.appendingPathComponent($0.entitlementsPersistenceFileName) }
+        Helium.resetHelium()
+        defer {
+            identity.setCustomUserId(previousUserId)
+            paddle.clearEntitlements()
+            stripe.clearEntitlements()
+            Helium.config.disableExternalWebCheckout()
+            Helium.resetHelium()
+        }
+
+        let unexpectedRequest = expectation(description: "No payment entitlement requests during logout")
+        unexpectedRequest.isInverted = true
+        MockURLProtocol.requestHandler = { _ in
+            unexpectedRequest.fulfill()
+            throw URLError(.cancelled)
+        }
+        for initialized in [false, true] {
+            if initialized {
+                Helium.config.disableExternalWebCheckout()
+                Helium.shared.markInitializedForTesting()
+            } else {
+                Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout", paymentProcessors: .stripe)
+                XCTAssertFalse(Helium.shared.isInitialized())
+            }
+            identity.setCustomUserId("test-user")
+            paddle.didCompletePurchase(productId: "paddle-test", priceId: nil, subscriptionExpiresAt: nil)
+            stripe.didCompletePurchase(productId: "stripe-test", priceId: nil, subscriptionExpiresAt: nil)
+            XCTAssertTrue(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+
+            Helium.identify.userId = nil
+
+            XCTAssertFalse(paddle.hasKnownEntitlements)
+            XCTAssertFalse(stripe.hasKnownEntitlements)
+            XCTAssertFalse(files.contains { FileManager.default.fileExists(atPath: $0.path) })
+        }
+        await fulfillment(of: [unexpectedRequest], timeout: 0.2)
+        XCTAssertTrue(MockURLProtocol.capturedRequests.isEmpty)
+    }
+
     @MainActor
     func testLogOutRefreshesPaymentEntitlementsInProcessorOrder() async throws {
         let identity = HeliumIdentityManager.shared
@@ -587,25 +668,101 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
     func testResetWithClearUserIdDiscardsPreviousPaymentEntitlementSnapshot() async {
         let identity = HeliumIdentityManager.shared
         let previousUserId = identity.getCustomUserId()
+        let paddle = HeliumEntitlementsManager.shared.paddleEntitlementsSource
         let stripe = HeliumEntitlementsManager.shared.stripeEntitlementsSource
         identity.setCustomUserId("test-user")
         Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout", paymentProcessors: .stripe)
         Helium.shared.markInitializedForTesting()
         defer {
             identity.setCustomUserId(previousUserId)
+            paddle.clearEntitlements()
             stripe.clearEntitlements()
             Helium.config.disableExternalWebCheckout()
         }
 
         stubPaymentEntitlementChecks()
+        await paddle.refreshEntitlements()
         await stripe.refreshEntitlements()
+        XCTAssertTrue(paddle.hasEntitlementsSnapshot)
         XCTAssertTrue(stripe.hasEntitlementsSnapshot)
 
         Helium.resetHelium()
+        XCTAssertTrue(paddle.hasEntitlementsSnapshot)
         XCTAssertTrue(stripe.hasEntitlementsSnapshot)
         Helium.resetHelium(clearUserId: true)
+        XCTAssertFalse(paddle.hasEntitlementsSnapshot)
         XCTAssertFalse(stripe.hasEntitlementsSnapshot)
         XCTAssertNil(identity.getCustomUserId())
+    }
+
+    @MainActor
+    func testManualReinitializationRefreshesClearedPaymentEntitlements() async throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let previousPaddleCustomerId = identity.getPaddleCustomerId()
+        let previousStripeCustomerId = identity.getStripeCustomerId()
+        let previousAPIEndpoint = Helium.config.customAPIEndpoint
+        let manager = HeliumEntitlementsManager.shared
+        let paddle = manager.paddleEntitlementsSource
+        let stripe = manager.stripeEntitlementsSource
+        HeliumAnalyticsManager.shared.disableAnalyticsForTesting()
+        Helium.resetHelium()
+        Helium.config.disableExternalWebCheckout()
+        manager.clearWebEntitlements()
+        identity.setPaddleCustomerId(nil)
+        identity.setStripeCustomerId(nil)
+        defer {
+            Helium.resetHelium()
+            Helium.config.disableExternalWebCheckout()
+            Helium.config.customAPIEndpoint = previousAPIEndpoint
+            manager.clearWebEntitlements()
+            identity.setCustomUserId(previousUserId)
+            identity.setPaddleCustomerId(previousPaddleCustomerId)
+            identity.setStripeCustomerId(previousStripeCustomerId)
+        }
+
+        await manager.configure()
+        identity.setCustomUserId("test-user")
+        paddle.didCompletePurchase(productId: "paddle-test", priceId: nil, subscriptionExpiresAt: nil)
+        stripe.didCompletePurchase(productId: "stripe-test", priceId: nil, subscriptionExpiresAt: nil)
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout", paymentProcessors: .all)
+        Helium.shared.markInitializedForTesting()
+
+        Helium.resetHelium(clearUserId: true, autoInitialize: false)
+
+        XCTAssertFalse(Helium.shared.isInitialized())
+        XCTAssertFalse(paddle.hasKnownEntitlements)
+        XCTAssertFalse(stripe.hasKnownEntitlements)
+
+        Helium.config.customAPIEndpoint = "http://127.0.0.1:1/test-on-launch"
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let isEntitlementRequest = url.path.hasSuffix("/check-entitlement")
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: isEntitlementRequest ? 200 : 404, httpVersion: nil, headerFields: nil
+            ))
+            return (response, isEntitlementRequest ? Data(#"{"hasActiveEntitlement":false,"subscriptions":[]}"#.utf8) : nil)
+        }
+
+        Helium.shared.initialize(apiKey: "test-api-key")
+
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            paddle.hasEntitlementsSnapshot && stripe.hasEntitlementsSnapshot
+        }, object: nil)
+        guard await XCTWaiter.fulfillment(of: [refreshed], timeout: 5) == .completed else {
+            XCTFail("Expected manual reinitialization to refresh both payment entitlement snapshots")
+            return
+        }
+        let requests = MockURLProtocol.capturedRequests.filter { $0.url?.path.hasSuffix("/check-entitlement") == true }
+        XCTAssertEqual(requests.compactMap { $0.url?.path.components(separatedBy: "/").suffix(2).joined(separator: "/") }, [
+            "paddle/check-entitlement",
+            "stripe/check-entitlement",
+        ])
+        for request in requests {
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(body["hasCustomUserId"] as? Bool, false)
+        }
     }
 
     private func stubPaymentEntitlementChecks() {
