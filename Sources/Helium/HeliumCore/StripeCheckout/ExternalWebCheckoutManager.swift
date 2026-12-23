@@ -227,21 +227,44 @@ public class ExternalWebCheckoutManager: NSObject {
 
         let browserStyle = resolvedBrowserStyle(for: paywallSession)
         let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: browserStyle)
-        let externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
-            browserStyle: browserStyle,
-            isPreviewRun: HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
-        )
+        let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
+        do {
+            externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
+                browserStyle: browserStyle,
+                isPreviewRun: HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
+            )
+        } catch let authError as ExternalPurchaseLinkAuthorizationError {
+            switch authError {
+            case .showNoticeFailed(let storeCountryCode, let underlyingError):
+                HeliumObservabilityManager.shared.track(
+                    ExternalPurchaseNoticeResolved(
+                        provider: provider.providerSlug,
+                        noticeStyle: noticeStyle.rawValue,
+                        storeCountryCode: storeCountryCode,
+                        outcome: .error,
+                        ineligibilityReason: nil,
+                        errorMessage: underlyingError.localizedDescription,
+                        hasAcquisitionToken: false,
+                        hasServicesToken: false
+                    ),
+                    scope: paywallSession.observabilityScope
+                )
+                throw underlyingError
+            }
+        }
         let externalPurchaseTokens: ExternalPurchaseTokens?
         switch externalPurchaseAuth {
         case .notRequired:
             externalPurchaseTokens = nil
-        case .cancelled:
+        case .cancelled(let storeCountryCode):
             HeliumObservabilityManager.shared.track(
                 ExternalPurchaseNoticeResolved(
                     provider: provider.providerSlug,
                     noticeStyle: noticeStyle.rawValue,
+                    storeCountryCode: storeCountryCode,
                     outcome: .cancelled,
                     ineligibilityReason: nil,
+                    errorMessage: nil,
                     hasAcquisitionToken: false,
                     hasServicesToken: false
                 ),
@@ -253,8 +276,10 @@ public class ExternalWebCheckoutManager: NSObject {
                 ExternalPurchaseNoticeResolved(
                     provider: provider.providerSlug,
                     noticeStyle: noticeStyle.rawValue,
+                    storeCountryCode: storeCountryCode,
                     outcome: .ineligible,
                     ineligibilityReason: reason.rawValue,
+                    errorMessage: nil,
                     hasAcquisitionToken: false,
                     hasServicesToken: false
                 ),
@@ -264,14 +289,16 @@ public class ExternalWebCheckoutManager: NSObject {
                 storeCountryCode: storeCountryCode,
                 reason: reason
             )
-        case .continued(let tokens):
+        case .continued(let storeCountryCode, let tokens):
             externalPurchaseTokens = tokens.isEmpty ? nil : tokens
             HeliumObservabilityManager.shared.track(
                 ExternalPurchaseNoticeResolved(
                     provider: provider.providerSlug,
                     noticeStyle: noticeStyle.rawValue,
+                    storeCountryCode: storeCountryCode,
                     outcome: .continued,
                     ineligibilityReason: nil,
+                    errorMessage: nil,
                     hasAcquisitionToken: tokens.acquisition != nil,
                     hasServicesToken: tokens.services != nil
                 ),

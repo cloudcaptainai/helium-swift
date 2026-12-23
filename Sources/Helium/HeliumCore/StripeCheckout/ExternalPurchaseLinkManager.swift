@@ -61,11 +61,15 @@ enum ExternalPurchaseLinkAuthorizationResult: Equatable, Sendable {
     /// Non-EU storefront or preview run: StoreKit EU external purchase flow does not apply.
     case notRequired
     /// User accepted Apple's disclosure sheet; tokens were requested for reporting.
-    case continued(tokens: ExternalPurchaseTokens)
+    case continued(storeCountryCode: String, tokens: ExternalPurchaseTokens)
     /// User dismissed or cancelled Apple's disclosure sheet.
-    case cancelled
+    case cancelled(storeCountryCode: String)
     /// Storefront is in the EU/EEA, but the device or app is not eligible for ExternalPurchaseCustomLink.
     case ineligible(storeCountryCode: String, reason: ExternalPurchaseIneligibilityReason)
+}
+
+enum ExternalPurchaseLinkAuthorizationError: Error {
+    case showNoticeFailed(storeCountryCode: String, underlyingError: Error)
 }
 
 protocol ExternalPurchaseCustomLinkProviding: Sendable {
@@ -273,13 +277,21 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         }
 
         let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: browserStyle)
-        let outcome = try await provider.showNotice(style: noticeStyle)
+        let outcome: ExternalPurchaseNoticeOutcome
+        do {
+            outcome = try await provider.showNotice(style: noticeStyle)
+        } catch {
+            throw ExternalPurchaseLinkAuthorizationError.showNoticeFailed(
+                storeCountryCode: normalizedCountry,
+                underlyingError: error
+            )
+        }
         switch outcome {
         case .cancelled:
-            return .cancelled
+            return .cancelled(storeCountryCode: normalizedCountry)
         case .continued:
             let tokens = await fetchTokens()
-            return .continued(tokens: tokens)
+            return .continued(storeCountryCode: normalizedCountry, tokens: tokens)
         }
     }
 }

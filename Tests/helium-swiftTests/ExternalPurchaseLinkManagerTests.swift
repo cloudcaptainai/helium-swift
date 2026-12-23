@@ -104,7 +104,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
         let result = try await manager.authorizeLinkOut(browserStyle: .safariSheet)
 
-        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(result, .cancelled(storeCountryCode: "NL"))
         XCTAssertEqual(provider.recordedCalls, ["isEligible", "showNotice(withinApp)"])
         XCTAssertNil(manager.latestTokens())
     }
@@ -130,7 +130,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             acquisition: "eyJleHRlcm5hbFB1cmNoYXNlSWQiOiJhY3EifQ",
             services: "eyJleHRlcm5hbFB1cmNoYXNlSWQiOiJzdmMifQ"
         )
-        XCTAssertEqual(result, .continued(tokens: expectedTokens))
+        XCTAssertEqual(result, .continued(storeCountryCode: "DE", tokens: expectedTokens))
         XCTAssertEqual(manager.latestTokens(), expectedTokens)
         XCTAssertEqual(
             provider.recordedCalls,
@@ -156,12 +156,60 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
         XCTAssertEqual(
             result,
-            .continued(tokens: ExternalPurchaseTokens(acquisition: nil, services: "svc_token_only"))
+            .continued(
+                storeCountryCode: "IT",
+                tokens: ExternalPurchaseTokens(acquisition: nil, services: "svc_token_only")
+            )
         )
         XCTAssertEqual(
             provider.recordedCalls,
             ["isEligible", "showNotice(withinApp)", "token(ACQUISITION)", "token(SERVICES)"]
         )
+    }
+
+    @MainActor
+    func testAuthorizeLinkOut_showNoticeThrows_wrapsCountryCodeAndUnderlyingError() async {
+        struct StubNoticeError: Error, Equatable {}
+        let provider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeError: StubNoticeError()
+        )
+        let manager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { "fr" }
+        )
+
+        do {
+            _ = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
+            XCTFail("Expected authorizeLinkOut to throw when showNotice fails")
+        } catch let error as ExternalPurchaseLinkAuthorizationError {
+            guard case .showNoticeFailed(let countryCode, let underlyingError) = error else {
+                XCTFail("Unexpected authorization error: \(error)")
+                return
+            }
+            XCTAssertEqual(countryCode, "FR")
+            XCTAssertEqual(underlyingError as? StubNoticeError, StubNoticeError())
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+
+    func testExternalPurchaseNoticeResolved_includesStoreCountryCodeAndErrorOutcome() {
+        let event = ExternalPurchaseNoticeResolved(
+            provider: "paddle",
+            noticeStyle: "browser",
+            storeCountryCode: "DE",
+            outcome: .error,
+            ineligibilityReason: nil,
+            errorMessage: "StoreKit sheet failed",
+            hasAcquisitionToken: false,
+            hasServicesToken: false
+        )
+        let props = event.properties
+        XCTAssertEqual(event.name, "external_purchase_notice_resolved")
+        XCTAssertEqual(props["storeCountryCode"] as? String, "DE")
+        XCTAssertEqual(props["outcome"] as? String, "error")
+        XCTAssertEqual(props["errorMessage"] as? String, "StoreKit sheet failed")
     }
 
     // MARK: - Launch warm-up
@@ -238,6 +286,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
     private let canPay: Bool
     private let eligible: Bool
     private let noticeOutcome: ExternalPurchaseNoticeOutcome
+    private let noticeError: Error?
     private let tokensByType: [String: String]
     private let failingTokenTypes: [String: Error]
     private let lock = NSLock()
@@ -248,6 +297,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
         canPay: Bool = true,
         eligible: Bool,
         noticeOutcome: ExternalPurchaseNoticeOutcome = .continued,
+        noticeError: Error? = nil,
         tokensByType: [String: String] = [:],
         failingTokenTypes: [String: Error] = [:]
     ) {
@@ -255,6 +305,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
         self.canPay = canPay
         self.eligible = eligible
         self.noticeOutcome = noticeOutcome
+        self.noticeError = noticeError
         self.tokensByType = tokensByType
         self.failingTokenTypes = failingTokenTypes
     }
@@ -283,6 +334,9 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
     @MainActor
     func showNotice(style: ExternalPurchaseLinkNoticeStyle) async throws -> ExternalPurchaseNoticeOutcome {
         record("showNotice(\(style.rawValue))")
+        if let noticeError {
+            throw noticeError
+        }
         return noticeOutcome
     }
 

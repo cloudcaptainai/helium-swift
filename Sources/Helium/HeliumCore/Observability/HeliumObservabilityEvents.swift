@@ -274,14 +274,16 @@ enum WebCheckoutFlowOutcomeKind: String {
 }
 
 enum ExternalPurchaseNoticeOutcomeKind: String {
-    case continued, cancelled, ineligible
+    case continued, cancelled, ineligible, error
 }
 
 struct ExternalPurchaseNoticeResolved: HeliumObservabilityEvent {
     let provider: String
     let noticeStyle: String
+    let storeCountryCode: String?
     let outcome: ExternalPurchaseNoticeOutcomeKind
     let ineligibilityReason: String?
+    let errorMessage: String?
     let hasAcquisitionToken: Bool
     let hasServicesToken: Bool
 
@@ -295,7 +297,9 @@ struct ExternalPurchaseNoticeResolved: HeliumObservabilityEvent {
             "hasAcquisitionToken": hasAcquisitionToken,
             "hasServicesToken": hasServicesToken,
         ]
+        if let storeCountryCode { p["storeCountryCode"] = storeCountryCode }
         if let ineligibilityReason { p["ineligibilityReason"] = ineligibilityReason }
+        if let msg = truncatedForObservability(errorMessage) { p["errorMessage"] = msg }
         return p
     }
 }
