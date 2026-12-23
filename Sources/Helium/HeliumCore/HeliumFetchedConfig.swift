@@ -303,19 +303,14 @@ public class HeliumFetchedConfigManager {
             }
             async let webApplePayReadiness: Void = WebApplePayAvailability.shared.prepareForRequest()
             async let screenInfo: Void = ScreenInfoHelper.shared.warmUpIfNeeded()
-            async let externalPurchaseTokensWarmUp: Void? = withTimeoutAbandoningOperation(
-                milliseconds: ExternalPurchaseLinkManager.warmUpWaitBudgetMs
-            ) {
-                await ExternalPurchaseLinkManager.shared.warmUpTokensIfEligible()
-            }
-            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo, externalPurchaseTokensWarmUp)
+            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo)
             
-            let params = Self.buildOnLaunchParams(
-                apiKey: apiKey,
-                userId: HeliumIdentityManager.shared.getResolvedUserId(),
-                userContextPayload: HeliumIdentityManager.shared.getUserContext().buildRequestPayload(),
-                existingBundleIds: HeliumAssetManager.shared.getExistingBundleIDs()
-            )
+            let params: [String: Any] = [
+                "apiKey": apiKey,
+                "userId": HeliumIdentityManager.shared.getResolvedUserId(),
+                "userContext": HeliumIdentityManager.shared.getUserContext().buildRequestPayload(),
+                "existingBundleIds": HeliumAssetManager.shared.getExistingBundleIDs()
+            ]
             
             let configStartTime = DispatchTime.now()
             await fetchConfigWithRetry(
@@ -338,33 +333,6 @@ public class HeliumFetchedConfigManager {
                 task.cancel()
             }
         }
-    }
-
-    static func buildOnLaunchParams(
-        apiKey: String,
-        userId: String,
-        userContextPayload: [String: Any],
-        existingBundleIds: [String],
-        externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
-    ) -> [String: Any] {
-        let params: [String: Any] = [
-            "apiKey": apiKey,
-            "userId": userId,
-            "userContext": userContextPayload,
-            "existingBundleIds": existingBundleIds
-        ]
-        return applyingExternalPurchaseTokens(to: params, externalPurchaseTokens: externalPurchaseTokens)
-    }
-
-    static func applyingExternalPurchaseTokens(
-        to params: [String: Any],
-        externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
-    ) -> [String: Any] {
-        var updated = params
-        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
-            updated["externalPurchaseTokens"] = tokenDict
-        }
-        return updated
     }
 
     @discardableResult
@@ -392,12 +360,10 @@ public class HeliumFetchedConfigManager {
         resetCountAtStart: Int,
         completion: @escaping (HeliumFetchResult) -> Void
     ) async {
-        guard !Task.isCancelled, !hasReset(since: resetCountAtStart) else { return }
         do {
             // Increase timeout if on last attempt
             let timeoutInterval: TimeInterval? = attemptCounter == maxAttempts ? 30 : nil
-            let requestParams = Self.applyingExternalPurchaseTokens(to: params)
-            let response = try await fetchEndpoint(endpoint: endpoint, params: requestParams, timeoutInterval: timeoutInterval)
+            let response = try await fetchEndpoint(endpoint: endpoint, params: params, timeoutInterval: timeoutInterval)
             
             // Ensure we have data
             guard let newConfig = response.0, let newConfigJSON = response.1 else {

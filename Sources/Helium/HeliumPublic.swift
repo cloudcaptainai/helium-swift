@@ -85,10 +85,6 @@ public class Helium {
         }
 
         Task {
-            await ExternalPurchaseLinkManager.shared.warmUpTokensIfEligible()
-        }
-
-        Task {
             await HeliumEntitlementsManager.shared.configure()
             await HeliumTransactionManager.shared.configure()
         }
