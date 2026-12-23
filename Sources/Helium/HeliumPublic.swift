@@ -415,6 +415,7 @@ public class Helium {
             }
             
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
+            ExternalPurchaseLinkManager.shared.clearCachedTokens()
             
             if clearHeliumEventListeners {
                 HeliumEventListeners.shared.removeAllListeners()

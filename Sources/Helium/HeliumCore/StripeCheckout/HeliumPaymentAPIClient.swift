@@ -66,7 +66,7 @@ public class HeliumPaymentAPIClient {
     func baseRequestBody(
         provider: PaymentProviderConfig,
         productId: String? = nil,
-        externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
+        externalPurchaseTokens: ExternalPurchaseTokens? = nil
     ) throws -> [String: Any] {
         guard let apiKey = Helium.lastApiKeyUsed else {
             throw HeliumPaymentAPIError.notInitialized

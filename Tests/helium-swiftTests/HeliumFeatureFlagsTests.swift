@@ -66,4 +66,16 @@ final class HeliumFeatureFlagsTests: XCTestCase {
         )
         XCTAssertFalse(HeliumFeatureFlags.empty.isEnabled(.a2wAlreadyOwnedAllWebProducts))
     }
+
+    func testEUExternalPurchaseLinkOutFlagParsesAndDefaultsOff() {
+        XCTAssertTrue(
+            HeliumFeatureFlags.from(JSON(["euExternalPurchaseLinkOut": true]))
+                .isEnabled(.euExternalPurchaseLinkOut)
+        )
+        XCTAssertFalse(
+            HeliumFeatureFlags.from(JSON(["euExternalPurchaseLinkOut": false]))
+                .isEnabled(.euExternalPurchaseLinkOut)
+        )
+        XCTAssertFalse(HeliumFeatureFlags.empty.isEnabled(.euExternalPurchaseLinkOut))
+    }
 }

@@ -45,7 +45,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
         let result = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
 
-        XCTAssertEqual(result, .notRequired)
+        XCTAssertEqual(result, .notRequired(storeCountryCode: "US"))
         XCTAssertEqual(provider.recordedCalls, [])
     }
 
@@ -62,8 +62,49 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             isPreviewRun: true
         )
 
-        XCTAssertEqual(result, .notRequired)
+        XCTAssertEqual(result, .notRequired(storeCountryCode: "DE"))
         XCTAssertEqual(provider.recordedCalls, [])
+    }
+
+    @MainActor
+    func testAuthorizeLinkOut_unknownStorefront_whenEligible_showsBrowserNoticeAndFetchesTokens() async throws {
+        let provider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_unknown", "SERVICES": "svc_unknown"]
+        )
+        let manager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { nil }
+        )
+
+        let result = try await manager.authorizeLinkOut(browserStyle: .safariSheet)
+
+        XCTAssertEqual(
+            result,
+            .continued(
+                storeCountryCode: nil,
+                tokens: ExternalPurchaseTokens(acquisition: "acq_unknown", services: "svc_unknown"),
+                tokenFetchTimedOut: false,
+                storefrontUnknown: true
+            )
+        )
+        XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
+        XCTAssertEqual(Set(provider.recordedCalls.dropFirst(2)), Set(["token(ACQUISITION)", "token(SERVICES)"]))
+    }
+
+    @MainActor
+    func testAuthorizeLinkOut_unknownStorefront_whenIneligible_returnsNotRequiredWithUnknownFlag() async throws {
+        let provider = StubExternalPurchaseProvider(eligible: false)
+        let manager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { nil }
+        )
+
+        let result = try await manager.authorizeLinkOut(browserStyle: .safariSheet)
+
+        XCTAssertEqual(result, .notRequired(storeCountryCode: nil, storefrontUnknown: true))
+        XCTAssertEqual(provider.recordedCalls, ["isEligible"])
     }
 
     @MainActor
@@ -132,10 +173,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         )
         XCTAssertEqual(result, .continued(storeCountryCode: "DE", tokens: expectedTokens))
         XCTAssertEqual(manager.latestTokens(), expectedTokens)
-        XCTAssertEqual(
-            provider.recordedCalls,
-            ["isEligible", "showNotice(browser)", "token(ACQUISITION)", "token(SERVICES)"]
-        )
+        XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
+        XCTAssertEqual(Set(provider.recordedCalls.dropFirst(2)), Set(["token(ACQUISITION)", "token(SERVICES)"]))
     }
 
     @MainActor
@@ -161,10 +200,57 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
                 tokens: ExternalPurchaseTokens(acquisition: nil, services: "svc_token_only")
             )
         )
-        XCTAssertEqual(
-            provider.recordedCalls,
-            ["isEligible", "showNotice(browser)", "token(ACQUISITION)", "token(SERVICES)"]
+        XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
+        XCTAssertEqual(Set(provider.recordedCalls.dropFirst(2)), Set(["token(ACQUISITION)", "token(SERVICES)"]))
+    }
+
+    @MainActor
+    func testAuthorizeLinkOut_tokenFetchTimeout_returnsArrivedTokenAndFlagsTimeout() async throws {
+        let provider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_fast", "SERVICES": "svc_stalled"],
+            tokenDelaysMs: ["SERVICES": 500]
         )
+        let manager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { "DE" },
+            tokenFetchTimeoutMs: 50
+        )
+
+        let result = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
+
+        XCTAssertEqual(
+            result,
+            .continued(
+                storeCountryCode: "DE",
+                tokens: ExternalPurchaseTokens(acquisition: "acq_fast", services: nil),
+                tokenFetchTimedOut: true,
+                storefrontUnknown: false
+            )
+        )
+    }
+
+    @MainActor
+    func testAuthorizeLinkOut_clearsCachedTokensOnCancelAndNonEUStorefront() async throws {
+        let continuedProvider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_cached"]
+        )
+        let manager = ExternalPurchaseLinkManager(
+            provider: continuedProvider,
+            storeCountryCodeProvider: { "DE" }
+        )
+        _ = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
+        XCTAssertEqual(manager.latestTokens(), ExternalPurchaseTokens(acquisition: "acq_cached", services: nil))
+
+        let nonEUResult = try await manager.authorizeLinkOut(
+            browserStyle: .externalBrowser,
+            storeCountryCodeOverride: "US"
+        )
+        XCTAssertEqual(nonEUResult, .notRequired(storeCountryCode: "US"))
+        XCTAssertNil(manager.latestTokens())
     }
 
     @MainActor
@@ -195,7 +281,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
                 checkoutPresenter: { _, style, _, _ in
                     presentedStyles.append(style)
                     return true
-                }
+                },
+                isEUExternalPurchaseLinkOutEnabled: { true }
             )
 
             var info = makeTestPaywallInfo()
@@ -216,12 +303,106 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
                 "Expected EU checkout with configured style \(configuredStyle) to open in external browser"
             )
             XCTAssertEqual(
-                provider.recordedCalls,
-                ["isEligible", "showNotice(browser)", "token(ACQUISITION)", "token(SERVICES)"],
+                Array(provider.recordedCalls.prefix(2)),
+                ["isEligible", "showNotice(browser)"],
                 "Expected EU checkout with configured style \(configuredStyle) to show .browser notice"
+            )
+            XCTAssertEqual(
+                Set(provider.recordedCalls.dropFirst(2)),
+                Set(["token(ACQUISITION)", "token(SERVICES)"])
             )
             checkoutManager.stopObserving(paywallSession: session)
         }
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_euStorefront_whenFeatureFlagDisabled_preservesConfiguredStyleWithNoStoreKitCalls() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_eu_flag_off"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .stripe)
+        defer {
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        let provider = StubExternalPurchaseProvider(apiAvailable: false, eligible: false)
+        let linkManager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { "DE" }
+        )
+        var presentedStyles: [WebCheckoutBrowserStyle] = []
+        let checkoutManager = ExternalWebCheckoutManager(
+            provider: .stripe,
+            entitlementsSource: EmptyWebEntitlementsSource(provider: .stripe),
+            externalPurchaseLinkManager: linkManager,
+            checkoutPresenter: { _, style, _, _ in
+                presentedStyles.append(style)
+                return true
+            },
+            isEUExternalPurchaseLinkOutEnabled: { false }
+        )
+
+        var info = makeTestPaywallInfo()
+        info.webCheckoutBrowserStyle = .safariSheet
+        info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu"])
+        let session = makeTestSession(paywallInfo: info)
+
+        let outcome = try await checkoutManager.startCheckoutFlow(
+            for: "prod_a:price_a",
+            triggerName: "test_trigger",
+            paywallSession: session
+        )
+
+        XCTAssertEqual(outcome, .opened)
+        XCTAssertEqual(presentedStyles, [.safariSheet])
+        XCTAssertEqual(provider.recordedCalls, [])
+        checkoutManager.stopObserving(paywallSession: session)
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_unknownStorefront_whenEligible_forcesExternalBrowserAndBrowserNotice() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_unknown_eligible"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .stripe)
+        defer {
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        let provider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_u"]
+        )
+        let linkManager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { nil }
+        )
+        var presentedStyles: [WebCheckoutBrowserStyle] = []
+        let checkoutManager = ExternalWebCheckoutManager(
+            provider: .stripe,
+            entitlementsSource: EmptyWebEntitlementsSource(provider: .stripe),
+            externalPurchaseLinkManager: linkManager,
+            checkoutPresenter: { _, style, _, _ in
+                presentedStyles.append(style)
+                return true
+            },
+            isEUExternalPurchaseLinkOutEnabled: { true }
+        )
+
+        var info = makeTestPaywallInfo()
+        info.webCheckoutBrowserStyle = .inAppWebView
+        info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/unknown"])
+        let session = makeTestSession(paywallInfo: info)
+
+        let outcome = try await checkoutManager.startCheckoutFlow(
+            for: "prod_a:price_a",
+            triggerName: "test_trigger",
+            paywallSession: session
+        )
+
+        XCTAssertEqual(outcome, .opened)
+        XCTAssertEqual(presentedStyles, [.externalBrowser])
+        XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
+        checkoutManager.stopObserving(paywallSession: session)
     }
 
     @MainActor
@@ -252,7 +433,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
                 checkoutPresenter: { _, style, _, _ in
                     presentedStyles.append(style)
                     return true
-                }
+                },
+                isEUExternalPurchaseLinkOutEnabled: { true }
             )
 
             var info = makeTestPaywallInfo()
@@ -297,11 +479,12 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             _ = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
             XCTFail("Expected authorizeLinkOut to throw when showNotice fails")
         } catch let error as ExternalPurchaseLinkAuthorizationError {
-            guard case .showNoticeFailed(let countryCode, let underlyingError) = error else {
+            guard case .showNoticeFailed(let countryCode, let storefrontUnknown, let underlyingError) = error else {
                 XCTFail("Unexpected authorization error: \(error)")
                 return
             }
             XCTAssertEqual(countryCode, "FR")
+            XCTAssertFalse(storefrontUnknown)
             XCTAssertEqual(underlyingError as? StubNoticeError, StubNoticeError())
         } catch {
             XCTFail("Unexpected error type: \(error)")
@@ -317,44 +500,17 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             ineligibilityReason: nil,
             errorMessage: "StoreKit sheet failed",
             hasAcquisitionToken: false,
-            hasServicesToken: false
+            hasServicesToken: false,
+            storefrontUnknown: true,
+            tokenFetchTimedOut: true
         )
         let props = event.properties
         XCTAssertEqual(event.name, "external_purchase_notice_resolved")
         XCTAssertEqual(props["storeCountryCode"] as? String, "DE")
         XCTAssertEqual(props["outcome"] as? String, "error")
         XCTAssertEqual(props["errorMessage"] as? String, "StoreKit sheet failed")
-    }
-
-    // MARK: - Launch warm-up
-
-    func testWarmUpTokensIfEligible_fetchesTokensOnlyWhenEligible() async {
-        let ineligibleProvider = StubExternalPurchaseProvider(eligible: false)
-        let ineligibleManager = ExternalPurchaseLinkManager(
-            provider: ineligibleProvider,
-            storeCountryCodeProvider: { "DE" }
-        )
-        await ineligibleManager.warmUpTokensIfEligible()
-        XCTAssertEqual(ineligibleProvider.recordedCalls, ["isEligible"])
-        XCTAssertNil(ineligibleManager.latestTokens())
-
-        let eligibleProvider = StubExternalPurchaseProvider(
-            eligible: true,
-            tokensByType: ["ACQUISITION": "acq_launch", "SERVICES": "svc_launch"]
-        )
-        let eligibleManager = ExternalPurchaseLinkManager(
-            provider: eligibleProvider,
-            storeCountryCodeProvider: { "DE" }
-        )
-        await eligibleManager.warmUpTokensIfEligible()
-        XCTAssertEqual(
-            eligibleProvider.recordedCalls,
-            ["isEligible", "token(ACQUISITION)", "token(SERVICES)"]
-        )
-        XCTAssertEqual(
-            eligibleManager.latestTokens(),
-            ExternalPurchaseTokens(acquisition: "acq_launch", services: "svc_launch")
-        )
+        XCTAssertEqual(props["storefrontUnknown"] as? Bool, true)
+        XCTAssertEqual(props["tokenFetchTimedOut"] as? Bool, true)
     }
 
     // MARK: - Token ctx dictionary normalization
@@ -392,6 +548,9 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             externalPurchaseTokens: nil
         )
         XCTAssertNil(withoutTokens["externalPurchaseTokens"])
+
+        let defaultBody = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: .paddle)
+        XCTAssertNil(defaultBody["externalPurchaseTokens"])
     }
 }
 
@@ -408,6 +567,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
     private let noticeError: Error?
     private let tokensByType: [String: String]
     private let failingTokenTypes: [String: Error]
+    private let tokenDelaysMs: [String: UInt64]
     private let lock = NSLock()
     private var calls: [String] = []
 
@@ -418,7 +578,8 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
         noticeOutcome: ExternalPurchaseNoticeOutcome = .continued,
         noticeError: Error? = nil,
         tokensByType: [String: String] = [:],
-        failingTokenTypes: [String: Error] = [:]
+        failingTokenTypes: [String: Error] = [:],
+        tokenDelaysMs: [String: UInt64] = [:]
     ) {
         self.isAPIAvailable = apiAvailable
         self.canPay = canPay
@@ -427,6 +588,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
         self.noticeError = noticeError
         self.tokensByType = tokensByType
         self.failingTokenTypes = failingTokenTypes
+        self.tokenDelaysMs = tokenDelaysMs
     }
 
     var recordedCalls: [String] {
@@ -461,6 +623,9 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
 
     func token(for tokenType: String) async throws -> String? {
         record("token(\(tokenType))")
+        if let delayMs = tokenDelaysMs[tokenType] {
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+        }
         if let error = failingTokenTypes[tokenType] {
             throw error
         }

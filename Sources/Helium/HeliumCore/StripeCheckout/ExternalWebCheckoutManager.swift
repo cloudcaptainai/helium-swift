@@ -47,6 +47,7 @@ public class ExternalWebCheckoutManager: NSObject {
     private let entitlementsSource: HeliumPaymentEntitlementsSource
     private let externalPurchaseLinkManager: ExternalPurchaseLinkManager
     private let checkoutPresenter: CheckoutPresenter
+    private let isEUExternalPurchaseLinkOutEnabled: @Sendable () -> Bool
 
     // Checkout state
     private var isShowingInAppBrowser = false
@@ -77,12 +78,16 @@ public class ExternalWebCheckoutManager: NSObject {
                 paywallSessionId: paywallSessionId,
                 onBrowserDismissed: onDismiss
             )
+        },
+        isEUExternalPurchaseLinkOutEnabled: @escaping @Sendable () -> Bool = {
+            HeliumFetchedConfigManager.shared.isFeatureEnabled(.euExternalPurchaseLinkOut)
         }
     ) {
         self.provider = provider
         self.entitlementsSource = entitlementsSource
         self.externalPurchaseLinkManager = externalPurchaseLinkManager
         self.checkoutPresenter = checkoutPresenter
+        self.isEUExternalPurchaseLinkOutEnabled = isEUExternalPurchaseLinkOutEnabled
         super.init()
     }
 
@@ -245,115 +250,115 @@ public class ExternalWebCheckoutManager: NSObject {
 
         let configuredBrowserStyle = resolvedBrowserStyle(for: paywallSession)
         let isPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
-        let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
-        do {
-            externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
-                browserStyle: configuredBrowserStyle,
-                isPreviewRun: isPreviewRun
-            )
-        } catch let authError as ExternalPurchaseLinkAuthorizationError {
-            switch authError {
-            case .showNoticeFailed(let storeCountryCode, let underlyingError):
-                let noticeStyle = ExternalPurchaseLinkNoticeStyle(
-                    browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
-                        configuredStyle: configuredBrowserStyle,
-                        storeCountryCode: storeCountryCode,
-                        isPreviewRun: isPreviewRun
-                    )
+        let effectiveBrowserStyle: WebCheckoutBrowserStyle
+        let resolvedStoreCountryCode: String?
+        let externalPurchaseTokens: ExternalPurchaseTokens?
+        if isEUExternalPurchaseLinkOutEnabled() {
+            let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
+            do {
+                externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
+                    browserStyle: configuredBrowserStyle,
+                    isPreviewRun: isPreviewRun
                 )
+            } catch let authError as ExternalPurchaseLinkAuthorizationError {
+                switch authError {
+                case .showNoticeFailed(let storeCountryCode, let storefrontUnknown, let underlyingError):
+                    HeliumObservabilityManager.shared.track(
+                        ExternalPurchaseNoticeResolved(
+                            provider: provider.providerSlug,
+                            noticeStyle: ExternalPurchaseLinkNoticeStyle.browser.rawValue,
+                            storeCountryCode: storeCountryCode,
+                            outcome: .error,
+                            ineligibilityReason: nil,
+                            errorMessage: underlyingError.localizedDescription,
+                            hasAcquisitionToken: false,
+                            hasServicesToken: false,
+                            storefrontUnknown: storefrontUnknown
+                        ),
+                        scope: paywallSession.observabilityScope
+                    )
+                    throw underlyingError
+                }
+            }
+            switch externalPurchaseAuth {
+            case .notRequired(let storeCountryCode, let storefrontUnknown):
+                effectiveBrowserStyle = configuredBrowserStyle
+                resolvedStoreCountryCode = storeCountryCode
+                externalPurchaseTokens = nil
+                if storefrontUnknown {
+                    HeliumObservabilityManager.shared.track(
+                        ExternalPurchaseNoticeResolved(
+                            provider: provider.providerSlug,
+                            noticeStyle: ExternalPurchaseLinkNoticeStyle(browserStyle: configuredBrowserStyle).rawValue,
+                            storeCountryCode: nil,
+                            outcome: .unknownStorefrontNotEligible,
+                            ineligibilityReason: nil,
+                            errorMessage: nil,
+                            hasAcquisitionToken: false,
+                            hasServicesToken: false,
+                            storefrontUnknown: true
+                        ),
+                        scope: paywallSession.observabilityScope
+                    )
+                }
+            case .cancelled(let storeCountryCode, let storefrontUnknown):
                 HeliumObservabilityManager.shared.track(
                     ExternalPurchaseNoticeResolved(
                         provider: provider.providerSlug,
-                        noticeStyle: noticeStyle.rawValue,
+                        noticeStyle: ExternalPurchaseLinkNoticeStyle.browser.rawValue,
                         storeCountryCode: storeCountryCode,
-                        outcome: .error,
+                        outcome: .cancelled,
                         ineligibilityReason: nil,
-                        errorMessage: underlyingError.localizedDescription,
+                        errorMessage: nil,
+                        hasAcquisitionToken: false,
+                        hasServicesToken: false,
+                        storefrontUnknown: storefrontUnknown
+                    ),
+                    scope: paywallSession.observabilityScope
+                )
+                return .cancelled
+            case .ineligible(let storeCountryCode, let reason):
+                HeliumObservabilityManager.shared.track(
+                    ExternalPurchaseNoticeResolved(
+                        provider: provider.providerSlug,
+                        noticeStyle: ExternalPurchaseLinkNoticeStyle.browser.rawValue,
+                        storeCountryCode: storeCountryCode,
+                        outcome: .ineligible,
+                        ineligibilityReason: reason.rawValue,
+                        errorMessage: nil,
                         hasAcquisitionToken: false,
                         hasServicesToken: false
                     ),
                     scope: paywallSession.observabilityScope
                 )
-                throw underlyingError
+                throw WebCheckoutError.externalPurchaseNotEligible(
+                    storeCountryCode: storeCountryCode,
+                    reason: reason
+                )
+            case .continued(let storeCountryCode, let tokens, let tokenFetchTimedOut, let storefrontUnknown):
+                effectiveBrowserStyle = .externalBrowser
+                resolvedStoreCountryCode = storeCountryCode
+                externalPurchaseTokens = tokens.isEmpty ? nil : tokens
+                HeliumObservabilityManager.shared.track(
+                    ExternalPurchaseNoticeResolved(
+                        provider: provider.providerSlug,
+                        noticeStyle: ExternalPurchaseLinkNoticeStyle.browser.rawValue,
+                        storeCountryCode: storeCountryCode,
+                        outcome: .continued,
+                        ineligibilityReason: nil,
+                        errorMessage: nil,
+                        hasAcquisitionToken: tokens.acquisition != nil,
+                        hasServicesToken: tokens.services != nil,
+                        storefrontUnknown: storefrontUnknown,
+                        tokenFetchTimedOut: tokenFetchTimedOut
+                    ),
+                    scope: paywallSession.observabilityScope
+                )
             }
-        }
-        let effectiveBrowserStyle: WebCheckoutBrowserStyle
-        let authorizedStoreCountryCode: String?
-        let externalPurchaseTokens: ExternalPurchaseTokens?
-        switch externalPurchaseAuth {
-        case .notRequired:
+        } else {
             effectiveBrowserStyle = configuredBrowserStyle
-            authorizedStoreCountryCode = nil
+            resolvedStoreCountryCode = nil
             externalPurchaseTokens = nil
-        case .cancelled(let storeCountryCode):
-            let noticeStyle = ExternalPurchaseLinkNoticeStyle(
-                browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
-                    configuredStyle: configuredBrowserStyle,
-                    storeCountryCode: storeCountryCode,
-                    isPreviewRun: isPreviewRun
-                )
-            )
-            HeliumObservabilityManager.shared.track(
-                ExternalPurchaseNoticeResolved(
-                    provider: provider.providerSlug,
-                    noticeStyle: noticeStyle.rawValue,
-                    storeCountryCode: storeCountryCode,
-                    outcome: .cancelled,
-                    ineligibilityReason: nil,
-                    errorMessage: nil,
-                    hasAcquisitionToken: false,
-                    hasServicesToken: false
-                ),
-                scope: paywallSession.observabilityScope
-            )
-            return .cancelled
-        case .ineligible(let storeCountryCode, let reason):
-            let noticeStyle = ExternalPurchaseLinkNoticeStyle(
-                browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
-                    configuredStyle: configuredBrowserStyle,
-                    storeCountryCode: storeCountryCode,
-                    isPreviewRun: isPreviewRun
-                )
-            )
-            HeliumObservabilityManager.shared.track(
-                ExternalPurchaseNoticeResolved(
-                    provider: provider.providerSlug,
-                    noticeStyle: noticeStyle.rawValue,
-                    storeCountryCode: storeCountryCode,
-                    outcome: .ineligible,
-                    ineligibilityReason: reason.rawValue,
-                    errorMessage: nil,
-                    hasAcquisitionToken: false,
-                    hasServicesToken: false
-                ),
-                scope: paywallSession.observabilityScope
-            )
-            throw WebCheckoutError.externalPurchaseNotEligible(
-                storeCountryCode: storeCountryCode,
-                reason: reason
-            )
-        case .continued(let storeCountryCode, let tokens):
-            effectiveBrowserStyle = ExternalPurchaseLinkManager.effectiveBrowserStyle(
-                configuredStyle: configuredBrowserStyle,
-                storeCountryCode: storeCountryCode,
-                isPreviewRun: isPreviewRun
-            )
-            authorizedStoreCountryCode = storeCountryCode
-            let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveBrowserStyle)
-            externalPurchaseTokens = tokens.isEmpty ? nil : tokens
-            HeliumObservabilityManager.shared.track(
-                ExternalPurchaseNoticeResolved(
-                    provider: provider.providerSlug,
-                    noticeStyle: noticeStyle.rawValue,
-                    storeCountryCode: storeCountryCode,
-                    outcome: .continued,
-                    ineligibilityReason: nil,
-                    errorMessage: nil,
-                    hasAcquisitionToken: tokens.acquisition != nil,
-                    hasServicesToken: tokens.services != nil
-                ),
-                scope: paywallSession.observabilityScope
-            )
         }
 
         let analyticsData = try JSONEncoder().encode(loggedEvent)
@@ -373,7 +378,7 @@ public class ExternalWebCheckoutManager: NSObject {
             paywallTraits: paywallTraits,
             webSecondTryConfig: secondTry.map { $0.context },
             analytics: analytics,
-            storeCountryCode: authorizedStoreCountryCode ?? AppStoreCountryHelper.shared.getStoreCountryCode(),
+            storeCountryCode: resolvedStoreCountryCode ?? AppStoreCountryHelper.shared.getStoreCountryCode(),
             externalPurchaseTokens: externalPurchaseTokens
         )
 

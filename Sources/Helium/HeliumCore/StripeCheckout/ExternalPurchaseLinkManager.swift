@@ -57,19 +57,29 @@ struct ExternalPurchaseTokens: Equatable, Sendable {
     }
 }
 
+struct ExternalPurchaseTokenFetchResult: Equatable, Sendable {
+    let tokens: ExternalPurchaseTokens
+    let timedOut: Bool
+}
+
 enum ExternalPurchaseLinkAuthorizationResult: Equatable, Sendable {
-    /// Non-EU storefront or preview run: StoreKit EU external purchase flow does not apply.
-    case notRequired
+    /// Non-EU storefront, preview run, or unknown storefront where StoreKit reports not eligible.
+    case notRequired(storeCountryCode: String?, storefrontUnknown: Bool = false)
     /// User accepted Apple's disclosure sheet; tokens were requested for reporting.
-    case continued(storeCountryCode: String, tokens: ExternalPurchaseTokens)
+    case continued(
+        storeCountryCode: String?,
+        tokens: ExternalPurchaseTokens,
+        tokenFetchTimedOut: Bool = false,
+        storefrontUnknown: Bool = false
+    )
     /// User dismissed or cancelled Apple's disclosure sheet.
-    case cancelled(storeCountryCode: String)
-    /// Storefront is in the EU/EEA, but the device or app is not eligible for ExternalPurchaseCustomLink.
+    case cancelled(storeCountryCode: String?, storefrontUnknown: Bool = false)
+    /// Storefront is in the EU, but the device or app is not eligible for ExternalPurchaseCustomLink.
     case ineligible(storeCountryCode: String, reason: ExternalPurchaseIneligibilityReason)
 }
 
 enum ExternalPurchaseLinkAuthorizationError: Error {
-    case showNoticeFailed(storeCountryCode: String, underlyingError: Error)
+    case showNoticeFailed(storeCountryCode: String?, storefrontUnknown: Bool = false, underlyingError: Error)
 }
 
 protocol ExternalPurchaseCustomLinkProviding: Sendable {
@@ -105,6 +115,9 @@ struct StoreKitExternalPurchaseCustomLinkProvider: ExternalPurchaseCustomLinkPro
                 reason: .unsupportedOSVersion
             )
         }
+        // `showNotice(type:)` is the API available through the iOS 26.x SDK and requires
+        // `SKExternalPurchaseCustomLinkRegions` in Info.plist. Switch to
+        // `showNotice(for: .outOfApp(destinationURL:))` on iOS 27.2+ once the iOS 27.2 SDK ships.
         let noticeType: ExternalPurchaseCustomLink.NoticeType = (style == .browser) ? .browser : .withinApp
         let result = try await ExternalPurchaseCustomLink.showNotice(type: noticeType)
         switch result {
@@ -141,13 +154,13 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         "PL", "PT", "RO", "SK", "SI", "ES", "SE",
     ]
 
-    static let warmUpWaitBudgetMs: UInt64 = 500
+    static let defaultTokenFetchTimeoutMs: UInt64 = 3_000
 
     private let provider: ExternalPurchaseCustomLinkProviding
     private let storeCountryCodeProvider: @Sendable () async -> String?
+    private let tokenFetchTimeoutMs: UInt64
 
-    @HeliumAtomic private var cachedTokens: ExternalPurchaseTokens? = nil
-    @HeliumAtomic private var activeWarmUp: (id: UUID, task: Task<Void, Never>)? = nil
+    @HeliumAtomic private var cachedTokenState: (storeCountryCode: String?, tokens: ExternalPurchaseTokens)? = nil
 
     init(
         provider: ExternalPurchaseCustomLinkProviding = StoreKitExternalPurchaseCustomLinkProvider(),
@@ -158,10 +171,12 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             }
             await AppStoreCountryHelper.shared.fetchStoreCountryCode()
             return AppStoreCountryHelper.shared.getStoreCountryCode()
-        }
+        },
+        tokenFetchTimeoutMs: UInt64 = ExternalPurchaseLinkManager.defaultTokenFetchTimeoutMs
     ) {
         self.provider = provider
         self.storeCountryCodeProvider = storeCountryCodeProvider
+        self.tokenFetchTimeoutMs = tokenFetchTimeoutMs
     }
 
     static func normalizedCountryCode(_ countryCode: String?) -> String? {
@@ -194,44 +209,39 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     }
 
     func latestTokens() -> ExternalPurchaseTokens? {
-        cachedTokens
+        cachedTokenState?.tokens
     }
 
-    /// Requests EU external purchase tokens on app launch when the app and storefront are eligible.
-    /// Concurrent launch callers share the same in-flight task.
-    /// Safe no-op on non-EU storefronts or apps without the external purchase entitlement.
-    func warmUpTokensIfEligible() async {
-        let entry: (id: UUID, task: Task<Void, Never>) = _activeWarmUp.withValue { existing in
-            if let existing {
-                return existing
-            }
-            let id = UUID()
-            let task = Task {
-                guard self.provider.isAPIAvailable, self.provider.canMakePayments() else { return }
-                guard await self.provider.isEligible() else { return }
-                _ = await self.fetchTokens()
-            }
-            let created = (id: id, task: task)
-            existing = created
-            return created
-        }
-        await entry.task.value
-        _activeWarmUp.withValue { current in
-            if current?.id == entry.id {
-                current = nil
-            }
-        }
+    func clearCachedTokens() {
+        cachedTokenState = nil
     }
 
-    /// Requests fresh `ACQUISITION` and `SERVICES` tokens from StoreKit.
+    /// Requests fresh `ACQUISITION` and `SERVICES` tokens from StoreKit in parallel under
+    /// a bounded timeout so a StoreKit stall never prevents checkout from opening.
     /// A nil token for either type is expected once its active period expires.
     @discardableResult
-    func fetchTokens() async -> ExternalPurchaseTokens {
-        let acquisition = await fetchSingleToken(type: Self.acquisitionTokenType)
-        let services = await fetchSingleToken(type: Self.servicesTokenType)
+    func fetchTokens(for storeCountryCode: String? = nil) async -> ExternalPurchaseTokenFetchResult {
+        let timeoutMs = tokenFetchTimeoutMs
+        async let acquisitionResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) { [self] in
+            await self.fetchSingleToken(type: Self.acquisitionTokenType)
+        }
+        async let servicesResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) { [self] in
+            await self.fetchSingleToken(type: Self.servicesTokenType)
+        }
+        let (acqOutcome, svcOutcome) = await (acquisitionResult, servicesResult)
+        let timedOut = (acqOutcome == nil) || (svcOutcome == nil)
+        let acquisition: String? = acqOutcome ?? nil
+        let services: String? = svcOutcome ?? nil
+        if timedOut {
+            HeliumLogger.log(
+                .warn,
+                category: .entitlements,
+                "ExternalPurchaseCustomLink token fetch timed out after \(timeoutMs)ms (acquisition: \(acqOutcome != nil), services: \(svcOutcome != nil))"
+            )
+        }
         let tokens = ExternalPurchaseTokens(acquisition: acquisition, services: services)
-        cachedTokens = tokens.isEmpty ? nil : tokens
-        return tokens
+        cachedTokenState = tokens.isEmpty ? nil : (storeCountryCode: storeCountryCode, tokens: tokens)
+        return ExternalPurchaseTokenFetchResult(tokens: tokens, timedOut: timedOut)
     }
 
     private func fetchSingleToken(type tokenType: String) async -> String? {
@@ -254,10 +264,12 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
 
     /// Enforces StoreKit's EU external purchase link-out flow before opening web checkout.
     ///
-    /// Non-EU storefronts and preview triggers return `.notRequired` immediately.
-    /// EU/EEA storefronts require OS support, `AppStore.canMakePayments`,
-    /// `ExternalPurchaseCustomLink.isEligible`, and user confirmation on Apple's
-    /// system disclosure sheet before checkout may open.
+    /// Confirmed non-EU storefronts and preview triggers return `.notRequired` immediately
+    /// without invoking StoreKit. Confirmed EU storefronts require OS support,
+    /// `AppStore.canMakePayments`, `ExternalPurchaseCustomLink.isEligible`, and user
+    /// confirmation on Apple's `.browser` disclosure sheet. When the storefront is unknown
+    /// (nil), StoreKit eligibility is checked: if eligible, the `.browser` disclosure sheet
+    /// and token fetch run; otherwise `.notRequired(..., storefrontUnknown: true)` is returned.
     @MainActor
     func authorizeLinkOut(
         browserStyle: WebCheckoutBrowserStyle,
@@ -271,48 +283,92 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             rawCountryCode = await storeCountryCodeProvider()
         }
 
-        guard let normalizedCountry = Self.normalizedCountryCode(rawCountryCode),
-              Self.euStorefrontCountryCodes.contains(normalizedCountry) else {
-            return .notRequired
-        }
+        let normalizedCountry = Self.normalizedCountryCode(rawCountryCode)
 
         if isPreviewRun {
-            return .notRequired
+            return .notRequired(storeCountryCode: normalizedCountry)
         }
 
-        guard provider.isAPIAvailable else {
-            return .ineligible(storeCountryCode: normalizedCountry, reason: .unsupportedOSVersion)
+        if let normalizedCountry {
+            guard Self.euStorefrontCountryCodes.contains(normalizedCountry) else {
+                clearCachedTokens()
+                return .notRequired(storeCountryCode: normalizedCountry)
+            }
+
+            if cachedTokenState?.storeCountryCode != normalizedCountry {
+                clearCachedTokens()
+            }
+
+            guard provider.isAPIAvailable else {
+                return .ineligible(storeCountryCode: normalizedCountry, reason: .unsupportedOSVersion)
+            }
+
+            guard provider.canMakePayments() else {
+                return .ineligible(storeCountryCode: normalizedCountry, reason: .paymentsDisabled)
+            }
+
+            guard await provider.isEligible() else {
+                return .ineligible(storeCountryCode: normalizedCountry, reason: .storeKitIneligible)
+            }
+
+            let effectiveStyle = Self.effectiveBrowserStyle(
+                configuredStyle: browserStyle,
+                storeCountryCode: normalizedCountry,
+                isPreviewRun: false
+            )
+            return try await presentNoticeAndFetchTokens(
+                noticeStyle: ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveStyle),
+                storeCountryCode: normalizedCountry,
+                storefrontUnknown: false
+            )
         }
 
-        guard provider.canMakePayments() else {
-            return .ineligible(storeCountryCode: normalizedCountry, reason: .paymentsDisabled)
+        // Unknown storefront (nil): probe StoreKit eligibility so an EU buyer with an
+        // unavailable storefront lookup still receives Apple's disclosure sheet and
+        // external-browser handoff when StoreKit reports eligible.
+        guard provider.isAPIAvailable,
+              provider.canMakePayments(),
+              await provider.isEligible() else {
+            clearCachedTokens()
+            return .notRequired(storeCountryCode: nil, storefrontUnknown: true)
         }
 
-        guard await provider.isEligible() else {
-            return .ineligible(storeCountryCode: normalizedCountry, reason: .storeKitIneligible)
-        }
-
-        let effectiveStyle = Self.effectiveBrowserStyle(
-            configuredStyle: browserStyle,
-            storeCountryCode: normalizedCountry,
-            isPreviewRun: isPreviewRun
+        return try await presentNoticeAndFetchTokens(
+            noticeStyle: .browser,
+            storeCountryCode: nil,
+            storefrontUnknown: true
         )
-        let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveStyle)
+    }
+
+    @MainActor
+    private func presentNoticeAndFetchTokens(
+        noticeStyle: ExternalPurchaseLinkNoticeStyle,
+        storeCountryCode: String?,
+        storefrontUnknown: Bool
+    ) async throws -> ExternalPurchaseLinkAuthorizationResult {
         let outcome: ExternalPurchaseNoticeOutcome
         do {
             outcome = try await provider.showNotice(style: noticeStyle)
         } catch {
+            clearCachedTokens()
             throw ExternalPurchaseLinkAuthorizationError.showNoticeFailed(
-                storeCountryCode: normalizedCountry,
+                storeCountryCode: storeCountryCode,
+                storefrontUnknown: storefrontUnknown,
                 underlyingError: error
             )
         }
         switch outcome {
         case .cancelled:
-            return .cancelled(storeCountryCode: normalizedCountry)
+            clearCachedTokens()
+            return .cancelled(storeCountryCode: storeCountryCode, storefrontUnknown: storefrontUnknown)
         case .continued:
-            let tokens = await fetchTokens()
-            return .continued(storeCountryCode: normalizedCountry, tokens: tokens)
+            let tokenResult = await fetchTokens(for: storeCountryCode)
+            return .continued(
+                storeCountryCode: storeCountryCode,
+                tokens: tokenResult.tokens,
+                tokenFetchTimedOut: tokenResult.timedOut,
+                storefrontUnknown: storefrontUnknown
+            )
         }
     }
 }

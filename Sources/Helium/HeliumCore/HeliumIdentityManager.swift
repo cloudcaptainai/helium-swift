@@ -90,6 +90,7 @@ public class HeliumIdentityManager {
     /// Sets a custom user ID
     /// - Parameter userId: The custom user ID to set
     func setCustomUserId(_ userId: String?) {
+        ExternalPurchaseLinkManager.shared.clearCachedTokens()
         if let userId {
             UserDefaults.standard.setValue(userId, forKey: heliumUserIdKey)
             UserDefaults.standard.setValue(true, forKey: heliumHasCustomUserIdKey)
