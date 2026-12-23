@@ -309,6 +309,7 @@ public class HeliumFetchedConfigManager {
                 _ = await ExternalPurchaseLinkManager.shared.refreshCustomLinkEligibility()
             }
             _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo, externalPurchaseEligibility)
+            guard !Task.isCancelled else { return }
             
             let params: [String: Any] = [
                 "apiKey": apiKey,

@@ -325,8 +325,10 @@ public class HeliumSdkConfig {
     private var wrapperSdkVersion: String?
     
     // Private storage for initialization config
+    @HeliumAtomic
     private(set) var purchaseDelegate: String = "unknown"
     // Note that this is not logged anywhere at the moment.
+    @HeliumAtomic
     private(set) var customAPIEndpoint: String?
     
     /// Called by wrapper SDKs (React Native, Flutter) before Helium.initialize()
