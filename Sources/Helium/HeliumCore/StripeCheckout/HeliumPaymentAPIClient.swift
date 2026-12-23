@@ -63,7 +63,11 @@ public class HeliumPaymentAPIClient {
 
     // MARK: - Request Body Builder
 
-    func baseRequestBody(provider: PaymentProviderConfig, productId: String? = nil) throws -> [String: Any] {
+    func baseRequestBody(
+        provider: PaymentProviderConfig,
+        productId: String? = nil,
+        externalPurchaseTokens: ExternalPurchaseTokens? = nil
+    ) throws -> [String: Any] {
         guard let apiKey = Helium.lastApiKeyUsed else {
             throw HeliumPaymentAPIError.notInitialized
         }
@@ -94,6 +98,9 @@ public class HeliumPaymentAPIClient {
         }
         if let productId {
             body["productPriceId"] = productId
+        }
+        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
+            body["externalPurchaseTokens"] = tokenDict
         }
         return body
     }

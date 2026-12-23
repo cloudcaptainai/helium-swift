@@ -90,6 +90,7 @@ public class HeliumIdentityManager {
     /// Sets a custom user ID
     /// - Parameter userId: The custom user ID to set
     func setCustomUserId(_ userId: String?) {
+        ExternalPurchaseLinkManager.shared.clearCachedTokens()
         if let userId {
             UserDefaults.standard.setValue(userId, forKey: heliumUserIdKey)
             UserDefaults.standard.setValue(true, forKey: heliumHasCustomUserIdKey)
@@ -324,8 +325,10 @@ public class HeliumSdkConfig {
     private var wrapperSdkVersion: String?
     
     // Private storage for initialization config
+    @HeliumAtomic
     private(set) var purchaseDelegate: String = "unknown"
     // Note that this is not logged anywhere at the moment.
+    @HeliumAtomic
     private(set) var customAPIEndpoint: String?
     
     /// Called by wrapper SDKs (React Native, Flutter) before Helium.initialize()

@@ -270,7 +270,66 @@ struct PaddlePrefetchAwaitResolved: HeliumObservabilityEvent {
 // MARK: - Web checkout flow
 
 enum WebCheckoutFlowOutcomeKind: String {
-    case opened, preCheckResolved, error
+    case opened, preCheckResolved, cancelled, error
+}
+
+enum ExternalPurchaseNoticeOutcomeKind: String {
+    case continued, cancelled, ineligible, error, unknownStorefrontNotEligible
+}
+
+struct ExternalPurchaseNoticeResolved: HeliumObservabilityEvent {
+    let provider: String
+    let noticeStyle: String
+    let storeCountryCode: String?
+    let outcome: ExternalPurchaseNoticeOutcomeKind
+    let ineligibilityReason: String?
+    let errorMessage: String?
+    let hasAcquisitionToken: Bool
+    let hasServicesToken: Bool
+    let storefrontUnknown: Bool
+    let tokenFetchTimedOut: Bool
+
+    init(
+        provider: String,
+        noticeStyle: String,
+        storeCountryCode: String?,
+        outcome: ExternalPurchaseNoticeOutcomeKind,
+        ineligibilityReason: String?,
+        errorMessage: String?,
+        hasAcquisitionToken: Bool,
+        hasServicesToken: Bool,
+        storefrontUnknown: Bool = false,
+        tokenFetchTimedOut: Bool = false
+    ) {
+        self.provider = provider
+        self.noticeStyle = noticeStyle
+        self.storeCountryCode = storeCountryCode
+        self.outcome = outcome
+        self.ineligibilityReason = ineligibilityReason
+        self.errorMessage = errorMessage
+        self.hasAcquisitionToken = hasAcquisitionToken
+        self.hasServicesToken = hasServicesToken
+        self.storefrontUnknown = storefrontUnknown
+        self.tokenFetchTimedOut = tokenFetchTimedOut
+    }
+
+    var name: String { "external_purchase_notice_resolved" }
+    var tags: Set<HeliumObservabilityTag> { [.webCheckout] }
+    var properties: [String: Any] {
+        var p: [String: Any] = [
+            "provider": provider,
+            "noticeStyle": noticeStyle,
+            "outcome": outcome.rawValue,
+            "hasAcquisitionToken": hasAcquisitionToken,
+            "hasServicesToken": hasServicesToken,
+        ]
+        if let storeCountryCode { p["storeCountryCode"] = storeCountryCode }
+        if let ineligibilityReason { p["ineligibilityReason"] = ineligibilityReason }
+        if let msg = truncatedForObservability(errorMessage) { p["errorMessage"] = msg }
+        if storefrontUnknown { p["storefrontUnknown"] = true }
+        if tokenFetchTimedOut { p["tokenFetchTimedOut"] = true }
+        return p
+    }
 }
 
 struct WebCheckoutFlowStarted: HeliumObservabilityEvent {

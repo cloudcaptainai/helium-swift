@@ -927,6 +927,89 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(parsed["paddleAlreadyEntitled"], "Omitted when caller passes nil")
     }
 
+    // MARK: - externalPurchaseTokens round-trip through ctx
+
+    func testBuildEnrichedCheckoutURL_includesExternalPurchaseTokensWhenProvided() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_for_compression"
+        defer { Helium.lastApiKeyUsed = nil }
+
+        let provider: PaymentProviderConfig = .paddle
+        let entitlements = HeliumPaymentEntitlementsSource(provider: provider)
+        let manager = ExternalWebCheckoutManager(provider: provider, entitlementsSource: entitlements)
+
+        let baseURL = URL(string: "https://bundles-staging.heliumpaywall.com/o/p/bundle.html")!
+        let templateEvent = PurchaseSucceededEvent(
+            productId: "", triggerName: "t", paywallName: "P",
+            storeKitTransactionId: nil, storeKitOriginalTransactionId: nil,
+            paymentProcessor: provider.kind, secondTry: false
+        )
+        let analyticsEvent = HeliumAnalyticsManager.shared.buildLoggedEvent(
+            for: templateEvent,
+            paywallSession: PaywallSession(trigger: "t", paywallInfo: nil, fallbackType: .notFallback, presentationContext: .empty)
+        )
+
+        let tokens = ExternalPurchaseTokens(
+            acquisition: "acq_token_value",
+            services: "svc_token_value"
+        )
+        let url = try manager.buildEnrichedCheckoutURL(
+            baseURL: baseURL, analyticsEvent: analyticsEvent,
+            productKey: "pro_x:pri_monthly", triggerName: "t",
+            successURL: "ok", cancelURL: "no",
+            introOfferEligible: true,
+            externalPurchaseTokens: tokens
+        )
+
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let fragment = try XCTUnwrap(components.fragment, "URL must have a ctx fragment")
+        XCTAssertTrue(fragment.hasPrefix("ctx="), "Fragment must start with `ctx=`; got `\(fragment)`")
+        let ctxValue = String(fragment.dropFirst("ctx=".count))
+        let compressed = try XCTUnwrap(base64URLDecode(ctxValue))
+        let decompressed = try decompressWithAppleZlib(compressed, originalSize: 16_384)
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
+
+        let tokenMap = try XCTUnwrap(parsed["externalPurchaseTokens"] as? [String: String])
+        XCTAssertEqual(tokenMap["acquisition"], "acq_token_value")
+        XCTAssertEqual(tokenMap["services"], "svc_token_value")
+    }
+
+    func testBuildEnrichedCheckoutURL_omitsExternalPurchaseTokensWhenNilOrEmpty() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_for_compression"
+        defer { Helium.lastApiKeyUsed = nil }
+
+        let provider: PaymentProviderConfig = .paddle
+        let entitlements = HeliumPaymentEntitlementsSource(provider: provider)
+        let manager = ExternalWebCheckoutManager(provider: provider, entitlementsSource: entitlements)
+
+        let baseURL = URL(string: "https://bundles-staging.heliumpaywall.com/o/p/bundle.html")!
+        let templateEvent = PurchaseSucceededEvent(
+            productId: "", triggerName: "t", paywallName: "P",
+            storeKitTransactionId: nil, storeKitOriginalTransactionId: nil,
+            paymentProcessor: provider.kind, secondTry: false
+        )
+        let analyticsEvent = HeliumAnalyticsManager.shared.buildLoggedEvent(
+            for: templateEvent,
+            paywallSession: PaywallSession(trigger: "t", paywallInfo: nil, fallbackType: .notFallback, presentationContext: .empty)
+        )
+
+        let url = try manager.buildEnrichedCheckoutURL(
+            baseURL: baseURL, analyticsEvent: analyticsEvent,
+            productKey: "pro_x:pri_monthly", triggerName: "t",
+            successURL: "ok", cancelURL: "no",
+            introOfferEligible: true,
+            externalPurchaseTokens: ExternalPurchaseTokens(acquisition: nil, services: "  ")
+        )
+
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let fragment = try XCTUnwrap(components.fragment, "URL must have a ctx fragment")
+        let ctxValue = String(fragment.dropFirst("ctx=".count))
+        let compressed = try XCTUnwrap(base64URLDecode(ctxValue))
+        let decompressed = try decompressWithAppleZlib(compressed, originalSize: 8_192)
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
+
+        XCTAssertNil(parsed["externalPurchaseTokens"])
+    }
+
     // MARK: - Larger realistic payload (regression test)
 
     func testDeflateRaw_roundTripsLargeRealisticPaywallCtx() throws {

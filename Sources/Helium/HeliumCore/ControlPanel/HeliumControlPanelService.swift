@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 class HeliumControlPanelService {
     static let shared = HeliumControlPanelService()
@@ -92,6 +93,9 @@ class HeliumControlPanelService {
         return [
             "locale": locale,
             "applicationInfo": applicationInfo,
+            "deviceInfo": [
+                "systemVersion": UIDevice.current.systemVersion,
+            ],
         ]
     }
 

@@ -56,6 +56,7 @@ public class Helium {
 
         ScreenInfoHelper.shared.warmUp()
         Task { await ApplePayHelper.shared.warmUp() }
+        Task { _ = await ExternalPurchaseLinkManager.shared.refreshCustomLinkEligibility() }
 
         HeliumObservabilityManager.shared.setUp()
 
@@ -415,6 +416,7 @@ public class Helium {
             }
             
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
+            ExternalPurchaseLinkManager.shared.clearCachedTokens()
             
             if clearHeliumEventListeners {
                 HeliumEventListeners.shared.removeAllListeners()

@@ -1,9 +1,10 @@
+import UIKit
 import XCTest
 @testable import Helium
 
 final class ControlPanelPreviewRequestTests: XCTestCase {
 
-    func testPreviewUserContextCarriesLocaleAndSdkIdentity() {
+    func testPreviewUserContextCarriesLocaleSdkIdentityAndDeviceSystemVersion() {
         let locale: [String: Any] = ["currentCountry": "US", "storeCountryCode": "USA"]
 
         let context = HeliumControlPanelService.previewUserContext(locale: locale)
@@ -18,6 +19,10 @@ final class ControlPanelPreviewRequestTests: XCTestCase {
         XCTAssertEqual(appInfo?["heliumSdk"] as? String, HeliumSdkConfig.shared.heliumSdk)
         XCTAssertEqual(appInfo?["heliumWrapperSdkVersion"] as? String, HeliumSdkConfig.shared.heliumWrapperSdkVersion)
         XCTAssertEqual(appInfo?["environment"] as? String, AppReceiptsHelper.shared.getEnvironment())
+
+        let deviceInfo = context["deviceInfo"] as? [String: Any]
+        XCTAssertEqual(deviceInfo?["systemVersion"] as? String, UIDevice.current.systemVersion)
+        XCTAssertFalse((deviceInfo?["systemVersion"] as? String ?? "").isEmpty)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(context))
     }
 }

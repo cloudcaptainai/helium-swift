@@ -128,6 +128,7 @@ public struct CodableUserContext: Codable {
     var applicationInfo: CodableApplicationInfo
     var isLowPowerMode: Bool
     var isApplePayAvailable: Bool
+    var isExternalPurchaseCustomLinkEligible: Bool
     var hasCustomUserId: Bool? = nil
     var thirdPartyAnalyticsAnonymousId: String? = nil
     var heliumFirstSeenDate: String
@@ -227,6 +228,7 @@ public struct CodableUserContext: Codable {
             "experimentAllocationHistory": ExperimentAllocationTracker.shared.buildAllocationHistoryRequestPayload(),
             "isLowPowerMode": isLowPowerMode,
             "isApplePayAvailable": isApplePayAvailable,
+            "isExternalPurchaseCustomLinkEligible": isExternalPurchaseCustomLinkEligible,
             "isStripeApplePayAvailable": ApplePayHelper.shared.getStripeApplePayAvailable(),
             "heliumFirstSeenDate": heliumFirstSeenDate,
             "isFirstHeliumSession": HeliumIdentityManager.shared.isFirstHeliumSession,
@@ -288,6 +290,7 @@ public struct CodableUserContext: Codable {
             applicationInfo: applicationInfo,
             isLowPowerMode: LowPowerModeHelper.shared.isLowPowerModeEnabled(),
             isApplePayAvailable: ApplePayHelper.shared.canMakePayments(),
+            isExternalPurchaseCustomLinkEligible: ExternalPurchaseLinkManager.shared.isCustomLinkEligible(),
             heliumFirstSeenDate: HeliumIdentityManager.shared.getHeliumFirstSeenDate(),
             userSeed: HeliumIdentityManager.shared.getUserSeed(),
             additionalParams: userTraits ?? HeliumUserTraits([:])
