@@ -199,6 +199,10 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         return euStorefrontCountryCodes.contains(normalized)
     }
 
+    func resolveLiveStoreCountryCode() async -> String? {
+        Self.normalizedCountryCode(await storeCountryCodeProvider())
+    }
+
     /// Resolves the checkout browser style allowed for the given storefront.
     /// Apple's EU External Purchase Link-Out terms (Attachment 14, section 3.3(B))
     /// require link-out offers to open in the device's default external browser rather

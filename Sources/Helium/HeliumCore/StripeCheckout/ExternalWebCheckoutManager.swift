@@ -47,7 +47,6 @@ public class ExternalWebCheckoutManager: NSObject {
     private let entitlementsSource: HeliumPaymentEntitlementsSource
     private let externalPurchaseLinkManager: ExternalPurchaseLinkManager
     private let checkoutPresenter: CheckoutPresenter
-    private let isEUExternalPurchaseLinkOutEnabled: @Sendable () -> Bool
 
     // Checkout state
     private var isShowingInAppBrowser = false
@@ -78,16 +77,12 @@ public class ExternalWebCheckoutManager: NSObject {
                 paywallSessionId: paywallSessionId,
                 onBrowserDismissed: onDismiss
             )
-        },
-        isEUExternalPurchaseLinkOutEnabled: @escaping @Sendable () -> Bool = {
-            HeliumFetchedConfigManager.shared.isFeatureEnabled(.euExternalPurchaseLinkOut)
         }
     ) {
         self.provider = provider
         self.entitlementsSource = entitlementsSource
         self.externalPurchaseLinkManager = externalPurchaseLinkManager
         self.checkoutPresenter = checkoutPresenter
-        self.isEUExternalPurchaseLinkOutEnabled = isEUExternalPurchaseLinkOutEnabled
         super.init()
     }
 
@@ -253,7 +248,7 @@ public class ExternalWebCheckoutManager: NSObject {
         let effectiveBrowserStyle: WebCheckoutBrowserStyle
         let resolvedStoreCountryCode: String?
         let externalPurchaseTokens: ExternalPurchaseTokens?
-        if isEUExternalPurchaseLinkOutEnabled() {
+        if provider.kind == .paddle {
             let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
             do {
                 externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
@@ -365,7 +360,7 @@ public class ExternalWebCheckoutManager: NSObject {
             }
         } else {
             effectiveBrowserStyle = configuredBrowserStyle
-            resolvedStoreCountryCode = nil
+            resolvedStoreCountryCode = await externalPurchaseLinkManager.resolveLiveStoreCountryCode()
             externalPurchaseTokens = nil
         }
 

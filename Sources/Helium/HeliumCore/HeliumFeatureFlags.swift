@@ -26,12 +26,6 @@ enum HeliumFeatureFlag: String, CaseIterable {
     /// Gates re-checking StoreKit after a purchase delegate reports cancelled. Off (default)
     /// reports the cancel immediately; failures are re-checked regardless.
     case storeRecheckAfterCancel
-
-    /// Gates Apple's EU StoreKit `ExternalPurchaseCustomLink` disclosure sheet, token
-    /// acquisition, and forced external-browser checkout for EU storefronts. Off (default)
-    /// keeps existing web checkout behavior unchanged until an app rolls out Apple's EU
-    /// external purchase entitlement.
-    case euExternalPurchaseLinkOut
 }
 
 /// Immutable resolved view of the server's `featureFlags` map.
