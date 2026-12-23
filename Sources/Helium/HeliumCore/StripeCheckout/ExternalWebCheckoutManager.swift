@@ -75,7 +75,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 url,
                 style: style,
                 paywallSessionId: paywallSessionId,
-                onDismiss: onDismiss
+                onBrowserDismissed: onDismiss
             )
         }
     ) {
