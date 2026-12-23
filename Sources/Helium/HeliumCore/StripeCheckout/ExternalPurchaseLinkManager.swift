@@ -137,10 +137,13 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         "PL", "PT", "RO", "SK", "SI", "ES", "SE",
     ]
 
+    static let warmUpWaitBudgetMs: UInt64 = 500
+
     private let provider: ExternalPurchaseCustomLinkProviding
     private let storeCountryCodeProvider: @Sendable () async -> String?
 
     @HeliumAtomic private var cachedTokens: ExternalPurchaseTokens? = nil
+    @HeliumAtomic private var activeWarmUp: (id: UUID, task: Task<Void, Never>)? = nil
 
     init(
         provider: ExternalPurchaseCustomLinkProviding = StoreKitExternalPurchaseCustomLinkProvider(),
@@ -175,11 +178,29 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     }
 
     /// Requests EU external purchase tokens on app launch when the app and storefront are eligible.
+    /// Concurrent launch callers share the same in-flight task.
     /// Safe no-op on non-EU storefronts or apps without the external purchase entitlement.
     func warmUpTokensIfEligible() async {
-        guard provider.isAPIAvailable, provider.canMakePayments() else { return }
-        guard await provider.isEligible() else { return }
-        _ = await fetchTokens()
+        let entry: (id: UUID, task: Task<Void, Never>) = _activeWarmUp.withValue { existing in
+            if let existing {
+                return existing
+            }
+            let id = UUID()
+            let task = Task {
+                guard self.provider.isAPIAvailable, self.provider.canMakePayments() else { return }
+                guard await self.provider.isEligible() else { return }
+                _ = await self.fetchTokens()
+            }
+            let created = (id: id, task: task)
+            existing = created
+            return created
+        }
+        await entry.task.value
+        _activeWarmUp.withValue { current in
+            if current?.id == entry.id {
+                current = nil
+            }
+        }
     }
 
     /// Requests fresh `ACQUISITION` and `SERVICES` tokens from StoreKit.

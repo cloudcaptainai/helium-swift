@@ -209,6 +209,63 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             ["acquisition": "acq_1", "services": "svc_2"]
         )
     }
+
+    // MARK: - Launch and payment payload forwarding
+
+    func testBuildOnLaunchParams_forwardsExternalPurchaseTokensWhenPresent() throws {
+        let tokens = ExternalPurchaseTokens(acquisition: "acq_launch_1", services: "svc_launch_2")
+        let params = HeliumFetchedConfigManager.buildOnLaunchParams(
+            apiKey: "test_key",
+            userId: "user_1",
+            userContextPayload: [:],
+            existingBundleIds: [],
+            externalPurchaseTokens: tokens
+        )
+
+        let forwarded = try XCTUnwrap(params["externalPurchaseTokens"] as? [String: String])
+        XCTAssertEqual(forwarded["acquisition"], "acq_launch_1")
+        XCTAssertEqual(forwarded["services"], "svc_launch_2")
+    }
+
+    func testBuildOnLaunchParams_omitsExternalPurchaseTokensWhenNilOrEmpty() {
+        let paramsNil = HeliumFetchedConfigManager.buildOnLaunchParams(
+            apiKey: "test_key",
+            userId: "user_1",
+            userContextPayload: [:],
+            existingBundleIds: [],
+            externalPurchaseTokens: nil
+        )
+        XCTAssertNil(paramsNil["externalPurchaseTokens"])
+
+        let paramsEmpty = HeliumFetchedConfigManager.buildOnLaunchParams(
+            apiKey: "test_key",
+            userId: "user_1",
+            userContextPayload: [:],
+            existingBundleIds: [],
+            externalPurchaseTokens: ExternalPurchaseTokens(acquisition: " ", services: nil)
+        )
+        XCTAssertNil(paramsEmpty["externalPurchaseTokens"])
+    }
+
+    func testPaymentBaseRequestBody_forwardsExternalPurchaseTokensWhenPresent() throws {
+        Helium.lastApiKeyUsed = "test_api_key_ext_purchase"
+        defer { Helium.lastApiKeyUsed = nil }
+
+        let tokens = ExternalPurchaseTokens(acquisition: "acq_pay_1", services: "svc_pay_2")
+        let withTokens = try HeliumPaymentAPIClient.shared.baseRequestBody(
+            provider: .paddle,
+            externalPurchaseTokens: tokens
+        )
+        let forwarded = try XCTUnwrap(withTokens["externalPurchaseTokens"] as? [String: String])
+        XCTAssertEqual(forwarded["acquisition"], "acq_pay_1")
+        XCTAssertEqual(forwarded["services"], "svc_pay_2")
+
+        let withoutTokens = try HeliumPaymentAPIClient.shared.baseRequestBody(
+            provider: .paddle,
+            externalPurchaseTokens: nil
+        )
+        XCTAssertNil(withoutTokens["externalPurchaseTokens"])
+    }
 }
 
 private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProviding, @unchecked Sendable {

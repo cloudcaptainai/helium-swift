@@ -303,14 +303,19 @@ public class HeliumFetchedConfigManager {
             }
             async let webApplePayReadiness: Void = WebApplePayAvailability.shared.prepareForRequest()
             async let screenInfo: Void = ScreenInfoHelper.shared.warmUpIfNeeded()
-            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo)
+            async let externalPurchaseTokensWarmUp: Void? = withTimeoutAbandoningOperation(
+                milliseconds: ExternalPurchaseLinkManager.warmUpWaitBudgetMs
+            ) {
+                await ExternalPurchaseLinkManager.shared.warmUpTokensIfEligible()
+            }
+            _ = await (storeCountryCode, applePay, webApplePayReadiness, screenInfo, externalPurchaseTokensWarmUp)
             
-            let params: [String: Any] = [
-                "apiKey": apiKey,
-                "userId": HeliumIdentityManager.shared.getResolvedUserId(),
-                "userContext": HeliumIdentityManager.shared.getUserContext().buildRequestPayload(),
-                "existingBundleIds": HeliumAssetManager.shared.getExistingBundleIDs()
-            ]
+            let params = Self.buildOnLaunchParams(
+                apiKey: apiKey,
+                userId: HeliumIdentityManager.shared.getResolvedUserId(),
+                userContextPayload: HeliumIdentityManager.shared.getUserContext().buildRequestPayload(),
+                existingBundleIds: HeliumAssetManager.shared.getExistingBundleIDs()
+            )
             
             let configStartTime = DispatchTime.now()
             await fetchConfigWithRetry(
@@ -333,6 +338,25 @@ public class HeliumFetchedConfigManager {
                 task.cancel()
             }
         }
+    }
+
+    static func buildOnLaunchParams(
+        apiKey: String,
+        userId: String,
+        userContextPayload: [String: Any],
+        existingBundleIds: [String],
+        externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
+    ) -> [String: Any] {
+        var params: [String: Any] = [
+            "apiKey": apiKey,
+            "userId": userId,
+            "userContext": userContextPayload,
+            "existingBundleIds": existingBundleIds
+        ]
+        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
+            params["externalPurchaseTokens"] = tokenDict
+        }
+        return params
     }
 
     @discardableResult
