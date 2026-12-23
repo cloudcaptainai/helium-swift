@@ -392,6 +392,7 @@ public class HeliumFetchedConfigManager {
         resetCountAtStart: Int,
         completion: @escaping (HeliumFetchResult) -> Void
     ) async {
+        guard !Task.isCancelled, !hasReset(since: resetCountAtStart) else { return }
         do {
             // Increase timeout if on last attempt
             let timeoutInterval: TimeInterval? = attemptCounter == maxAttempts ? 30 : nil
