@@ -289,6 +289,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             info.webCheckoutBrowserStyle = configuredStyle
             info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu"])
             let session = makeTestSession(paywallInfo: info)
+            ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+            defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
 
             let outcome = try await checkoutManager.startCheckoutFlow(
                 for: "prod_a:price_a",
@@ -392,6 +394,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         info.webCheckoutBrowserStyle = .inAppWebView
         info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/unknown"])
         let session = makeTestSession(paywallInfo: info)
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+        defer { ActivePaywallSessions.remove(sessionId: session.sessionId) }
 
         let outcome = try await checkoutManager.startCheckoutFlow(
             for: "prod_a:price_a",
@@ -403,6 +407,52 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         XCTAssertEqual(presentedStyles, [.externalBrowser])
         XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
         checkoutManager.stopObserving(paywallSession: session)
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_euStorefront_paywallClosedDuringNotice_returnsCancelledWithoutOpeningBrowser() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_eu_closed_during_notice"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .stripe)
+        defer {
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        let provider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_closed"]
+        )
+        let linkManager = ExternalPurchaseLinkManager(
+            provider: provider,
+            storeCountryCodeProvider: { "DE" }
+        )
+        var presentedStyles: [WebCheckoutBrowserStyle] = []
+        let checkoutManager = ExternalWebCheckoutManager(
+            provider: .stripe,
+            entitlementsSource: EmptyWebEntitlementsSource(provider: .stripe),
+            externalPurchaseLinkManager: linkManager,
+            checkoutPresenter: { _, style, _, _ in
+                presentedStyles.append(style)
+                return true
+            },
+            isEUExternalPurchaseLinkOutEnabled: { true }
+        )
+
+        var info = makeTestPaywallInfo()
+        info.webCheckoutBrowserStyle = .externalBrowser
+        info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu"])
+        let session = makeTestSession(paywallInfo: info)
+        ActivePaywallSessions.remove(sessionId: session.sessionId)
+
+        let outcome = try await checkoutManager.startCheckoutFlow(
+            for: "prod_a:price_a",
+            triggerName: "test_trigger",
+            paywallSession: session
+        )
+
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(presentedStyles, [])
     }
 
     @MainActor

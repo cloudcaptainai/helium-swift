@@ -354,6 +354,14 @@ public class ExternalWebCheckoutManager: NSObject {
                     ),
                     scope: paywallSession.observabilityScope
                 )
+                guard ActivePaywallSessions.isOpen(sessionId: paywallSession.sessionId) else {
+                    HeliumLogger.log(
+                        .info,
+                        category: .entitlements,
+                        "Paywall session closed while external purchase disclosure sheet was presented; skipping checkout open"
+                    )
+                    return .cancelled
+                }
             }
         } else {
             effectiveBrowserStyle = configuredBrowserStyle
