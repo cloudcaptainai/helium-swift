@@ -15,7 +15,7 @@ public struct PaddleTransactionCheckoutResult {
     public let rawBody: Data
     public let checkoutId: String
     public let transactionId: String
-    public let paddleCheckoutContext: String?
+    let paddleCheckoutContext: String?
     public let sandbox: Bool
 
     init(
