@@ -160,8 +160,14 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     private let storeCountryCodeProvider: @Sendable () async -> String?
     private let tokenFetchTimeoutMs: UInt64
 
+    private struct EligibilityCacheState {
+        var value: Bool = false
+        var generation: UInt64 = 0
+        var inFlightTask: Task<Bool, Never>? = nil
+    }
+
     @HeliumAtomic private var cachedTokenState: (storeCountryCode: String?, tokens: ExternalPurchaseTokens)? = nil
-    @HeliumAtomic private var cachedCustomLinkEligibility: Bool = false
+    @HeliumAtomic private var eligibilityState = EligibilityCacheState()
 
     init(
         provider: ExternalPurchaseCustomLinkProviding = StoreKitExternalPurchaseCustomLinkProvider(),
@@ -220,20 +226,48 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     /// Synchronous read of the latest `ExternalPurchaseCustomLink.isEligible` check.
     /// Defaults to `false` (fail closed) until `refreshCustomLinkEligibility()` completes.
     func isCustomLinkEligible() -> Bool {
-        cachedCustomLinkEligibility
+        _eligibilityState.withValue { $0.value }
+    }
+
+    private func recordEligibility(_ eligible: Bool, minGeneration: UInt64? = nil) {
+        _eligibilityState.withValue { state in
+            if let minGeneration {
+                guard state.generation == minGeneration else { return }
+                state.value = eligible
+                state.inFlightTask = nil
+            } else {
+                state.generation &+= 1
+                state.value = eligible
+                state.inFlightTask = nil
+            }
+        }
     }
 
     /// Queries StoreKit's `ExternalPurchaseCustomLink.isEligible` (after checking OS version and
     /// `AppStore.canMakePayments`) and caches the result for on-launch `userContext`.
+    /// Concurrent callers share a single in-flight StoreKit query, and a generation guard
+    /// prevents an older refresh from overwriting a newer eligibility measurement.
     @discardableResult
     func refreshCustomLinkEligibility() async -> Bool {
         guard provider.isAPIAvailable, provider.canMakePayments() else {
-            cachedCustomLinkEligibility = false
+            recordEligibility(false)
             return false
         }
-        let eligible = await provider.isEligible()
-        cachedCustomLinkEligibility = eligible
-        return eligible
+        let task: Task<Bool, Never> = _eligibilityState.withValue { state in
+            if let existing = state.inFlightTask {
+                return existing
+            }
+            state.generation &+= 1
+            let generation = state.generation
+            let newTask = Task<Bool, Never> { [self] in
+                let eligible = await self.provider.isEligible()
+                self.recordEligibility(eligible, minGeneration: generation)
+                return eligible
+            }
+            state.inFlightTask = newTask
+            return newTask
+        }
+        return await task.value
     }
 
     /// Requests fresh `ACQUISITION` and `SERVICES` tokens from StoreKit in parallel under
@@ -320,17 +354,17 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             }
 
             guard provider.isAPIAvailable else {
-                cachedCustomLinkEligibility = false
+                recordEligibility(false)
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .unsupportedOSVersion)
             }
 
             guard provider.canMakePayments() else {
-                cachedCustomLinkEligibility = false
+                recordEligibility(false)
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .paymentsDisabled)
             }
 
             let eligible = await provider.isEligible()
-            cachedCustomLinkEligibility = eligible
+            recordEligibility(eligible)
             guard eligible else {
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .storeKitIneligible)
             }
@@ -351,12 +385,12 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         // unavailable storefront lookup still receives Apple's disclosure sheet and
         // external-browser handoff when StoreKit reports eligible.
         guard provider.isAPIAvailable, provider.canMakePayments() else {
-            cachedCustomLinkEligibility = false
+            recordEligibility(false)
             clearCachedTokens()
             return .notRequired(storeCountryCode: nil, storefrontUnknown: true)
         }
         let eligible = await provider.isEligible()
-        cachedCustomLinkEligibility = eligible
+        recordEligibility(eligible)
         guard eligible else {
             clearCachedTokens()
             return .notRequired(storeCountryCode: nil, storefrontUnknown: true)
