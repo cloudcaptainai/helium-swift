@@ -56,6 +56,7 @@ public class Helium {
 
         ScreenInfoHelper.shared.warmUp()
         Task { await ApplePayHelper.shared.warmUp() }
+        Task { _ = await ExternalPurchaseLinkManager.shared.refreshCustomLinkEligibility() }
 
         HeliumObservabilityManager.shared.setUp()
 
