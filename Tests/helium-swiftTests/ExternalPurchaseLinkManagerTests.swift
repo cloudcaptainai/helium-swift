@@ -655,14 +655,14 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             }
         )
         let simulatedSession = PaywallSession(
-            trigger: HELIUM_PREVIEW_TRIGGER,
+            trigger: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER,
             paywallInfo: info,
             fallbackType: .notFallback,
             presentationContext: .empty
         )
         let simulatedOutcome = try await simulatedCheckoutManager.startCheckoutFlow(
             for: "prod_a:price_a",
-            triggerName: HELIUM_PREVIEW_TRIGGER,
+            triggerName: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER,
             paywallSession: simulatedSession
         )
         XCTAssertEqual(simulatedOutcome, .opened)
@@ -692,7 +692,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             }
         )
         let realSession = PaywallSession(
-            trigger: HELIUM_PREVIEW_TRIGGER,
+            trigger: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER,
             paywallInfo: info,
             fallbackType: .notFallback,
             presentationContext: .empty
@@ -701,7 +701,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         defer { ActivePaywallSessions.remove(sessionId: realSession.sessionId) }
         let realOutcome = try await realCheckoutManager.startCheckoutFlow(
             for: "prod_a:price_a",
-            triggerName: HELIUM_PREVIEW_TRIGGER,
+            triggerName: HeliumFetchedConfigManager.HELIUM_PREVIEW_TRIGGER,
             paywallSession: realSession
         )
         XCTAssertEqual(realOutcome, .opened)
