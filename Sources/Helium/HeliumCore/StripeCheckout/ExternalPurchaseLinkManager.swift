@@ -177,6 +177,22 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         return euStorefrontCountryCodes.contains(normalized)
     }
 
+    /// Resolves the checkout browser style allowed for the given storefront.
+    /// Apple's EU External Purchase Link-Out terms (Attachment 14, section 3.3(B))
+    /// require link-out offers to open in the device's default external browser rather
+    /// than an in-app web view or Safari sheet. Non-EU storefronts and preview runs
+    /// keep the server-configured style unchanged.
+    static func effectiveBrowserStyle(
+        configuredStyle: WebCheckoutBrowserStyle,
+        storeCountryCode: String?,
+        isPreviewRun: Bool = false
+    ) -> WebCheckoutBrowserStyle {
+        guard !isPreviewRun, isEUStorefront(storeCountryCode) else {
+            return configuredStyle
+        }
+        return .externalBrowser
+    }
+
     func latestTokens() -> ExternalPurchaseTokens? {
         cachedTokens
     }
@@ -276,7 +292,12 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             return .ineligible(storeCountryCode: normalizedCountry, reason: .storeKitIneligible)
         }
 
-        let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: browserStyle)
+        let effectiveStyle = Self.effectiveBrowserStyle(
+            configuredStyle: browserStyle,
+            storeCountryCode: normalizedCountry,
+            isPreviewRun: isPreviewRun
+        )
+        let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveStyle)
         let outcome: ExternalPurchaseNoticeOutcome
         do {
             outcome = try await provider.showNotice(style: noticeStyle)

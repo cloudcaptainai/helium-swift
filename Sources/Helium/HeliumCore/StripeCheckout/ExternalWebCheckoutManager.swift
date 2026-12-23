@@ -37,8 +37,16 @@ enum WebCheckoutOutcome {
 public class ExternalWebCheckoutManager: NSObject {
 
     let provider: PaymentProviderConfig
+    typealias CheckoutPresenter = @MainActor (
+        URL,
+        WebCheckoutBrowserStyle,
+        String,
+        @escaping (WebCheckoutBrowserDismissal) -> Void
+    ) async -> Bool
+
     private let entitlementsSource: HeliumPaymentEntitlementsSource
     private let externalPurchaseLinkManager: ExternalPurchaseLinkManager
+    private let checkoutPresenter: CheckoutPresenter
 
     // Checkout state
     private var isShowingInAppBrowser = false
@@ -51,6 +59,7 @@ public class ExternalWebCheckoutManager: NSObject {
         let paywallSession: PaywallSession
         let entitledProductIdsBeforeCheckout: Set<String>
         let secondTry: WebSecondTryConfig?
+        let browserStyle: WebCheckoutBrowserStyle
         let addedAt: Date
     }
     // Usually there will only be one checkout per paywall but second try paywall would have
@@ -60,11 +69,20 @@ public class ExternalWebCheckoutManager: NSObject {
     init(
         provider: PaymentProviderConfig,
         entitlementsSource: HeliumPaymentEntitlementsSource,
-        externalPurchaseLinkManager: ExternalPurchaseLinkManager = .shared
+        externalPurchaseLinkManager: ExternalPurchaseLinkManager = .shared,
+        checkoutPresenter: @escaping CheckoutPresenter = { url, style, paywallSessionId, onDismiss in
+            await WebCheckoutPresenter.present(
+                url,
+                style: style,
+                paywallSessionId: paywallSessionId,
+                onDismiss: onDismiss
+            )
+        }
     ) {
         self.provider = provider
         self.entitlementsSource = entitlementsSource
         self.externalPurchaseLinkManager = externalPurchaseLinkManager
+        self.checkoutPresenter = checkoutPresenter
         super.init()
     }
 
@@ -225,17 +243,24 @@ public class ExternalWebCheckoutManager: NSObject {
             )
         }
 
-        let browserStyle = resolvedBrowserStyle(for: paywallSession)
-        let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: browserStyle)
+        let configuredBrowserStyle = resolvedBrowserStyle(for: paywallSession)
+        let isPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
         let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
         do {
             externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
-                browserStyle: browserStyle,
-                isPreviewRun: HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
+                browserStyle: configuredBrowserStyle,
+                isPreviewRun: isPreviewRun
             )
         } catch let authError as ExternalPurchaseLinkAuthorizationError {
             switch authError {
             case .showNoticeFailed(let storeCountryCode, let underlyingError):
+                let noticeStyle = ExternalPurchaseLinkNoticeStyle(
+                    browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
+                        configuredStyle: configuredBrowserStyle,
+                        storeCountryCode: storeCountryCode,
+                        isPreviewRun: isPreviewRun
+                    )
+                )
                 HeliumObservabilityManager.shared.track(
                     ExternalPurchaseNoticeResolved(
                         provider: provider.providerSlug,
@@ -252,11 +277,20 @@ public class ExternalWebCheckoutManager: NSObject {
                 throw underlyingError
             }
         }
+        let effectiveBrowserStyle: WebCheckoutBrowserStyle
         let externalPurchaseTokens: ExternalPurchaseTokens?
         switch externalPurchaseAuth {
         case .notRequired:
+            effectiveBrowserStyle = configuredBrowserStyle
             externalPurchaseTokens = nil
         case .cancelled(let storeCountryCode):
+            let noticeStyle = ExternalPurchaseLinkNoticeStyle(
+                browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
+                    configuredStyle: configuredBrowserStyle,
+                    storeCountryCode: storeCountryCode,
+                    isPreviewRun: isPreviewRun
+                )
+            )
             HeliumObservabilityManager.shared.track(
                 ExternalPurchaseNoticeResolved(
                     provider: provider.providerSlug,
@@ -272,6 +306,13 @@ public class ExternalWebCheckoutManager: NSObject {
             )
             return .cancelled
         case .ineligible(let storeCountryCode, let reason):
+            let noticeStyle = ExternalPurchaseLinkNoticeStyle(
+                browserStyle: ExternalPurchaseLinkManager.effectiveBrowserStyle(
+                    configuredStyle: configuredBrowserStyle,
+                    storeCountryCode: storeCountryCode,
+                    isPreviewRun: isPreviewRun
+                )
+            )
             HeliumObservabilityManager.shared.track(
                 ExternalPurchaseNoticeResolved(
                     provider: provider.providerSlug,
@@ -290,6 +331,12 @@ public class ExternalWebCheckoutManager: NSObject {
                 reason: reason
             )
         case .continued(let storeCountryCode, let tokens):
+            effectiveBrowserStyle = ExternalPurchaseLinkManager.effectiveBrowserStyle(
+                configuredStyle: configuredBrowserStyle,
+                storeCountryCode: storeCountryCode,
+                isPreviewRun: isPreviewRun
+            )
+            let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveBrowserStyle)
             externalPurchaseTokens = tokens.isEmpty ? nil : tokens
             HeliumObservabilityManager.shared.track(
                 ExternalPurchaseNoticeResolved(
@@ -326,7 +373,13 @@ public class ExternalWebCheckoutManager: NSObject {
             externalPurchaseTokens: externalPurchaseTokens
         )
 
-        return try await openEnrichedCheckoutURL(enrichedURL, entitledProductIdsBeforeCheckout: entitledBefore, paywallSession: paywallSession, secondTry: secondTry?.config)
+        return try await openEnrichedCheckoutURL(
+            enrichedURL,
+            entitledProductIdsBeforeCheckout: entitledBefore,
+            paywallSession: paywallSession,
+            secondTry: secondTry?.config,
+            browserStyle: effectiveBrowserStyle
+        )
     }
 
     @MainActor
@@ -655,14 +708,25 @@ public class ExternalWebCheckoutManager: NSObject {
     /// Opens the enriched checkout URL in the configured browser and starts observing
     /// for purchase completion via entitlements when the user returns to the app.
     @MainActor
-    func openEnrichedCheckoutURL(_ url: URL, entitledProductIdsBeforeCheckout: Set<String>, paywallSession: PaywallSession, secondTry: WebSecondTryConfig? = nil) async throws -> WebCheckoutOutcome {
-        observeCheckout(paywallSession: paywallSession, entitledProductIdsBeforeCheckout: entitledProductIdsBeforeCheckout, secondTry: secondTry)
+    func openEnrichedCheckoutURL(
+        _ url: URL,
+        entitledProductIdsBeforeCheckout: Set<String>,
+        paywallSession: PaywallSession,
+        secondTry: WebSecondTryConfig? = nil,
+        browserStyle: WebCheckoutBrowserStyle? = nil
+    ) async throws -> WebCheckoutOutcome {
+        let effectiveStyle = browserStyle ?? resolvedBrowserStyle(for: paywallSession)
+        observeCheckout(
+            paywallSession: paywallSession,
+            entitledProductIdsBeforeCheckout: entitledProductIdsBeforeCheckout,
+            secondTry: secondTry,
+            browserStyle: effectiveStyle
+        )
 
-        let browserStyle = resolvedBrowserStyle(for: paywallSession)
-        let opened = await WebCheckoutPresenter.present(
+        let opened = await checkoutPresenter(
             url,
-            style: browserStyle,
-            paywallSessionId: paywallSession.sessionId
+            effectiveStyle,
+            paywallSession.sessionId
         ) { [weak self] reason in
             self?.onInAppBrowserDismissed(reason, paywallSession: paywallSession)
         }
@@ -670,7 +734,7 @@ public class ExternalWebCheckoutManager: NSObject {
             WebCheckoutBrowserOpenAttempted(
                 provider: provider.providerSlug,
                 success: opened,
-                browserStyle: browserStyle.rawValue
+                browserStyle: effectiveStyle.rawValue
             ),
             scope: paywallSession.observabilityScope
         )
@@ -678,17 +742,23 @@ public class ExternalWebCheckoutManager: NSObject {
             activeCheckoutObservations.removeValue(forKey: paywallSession.sessionId)
             throw WebCheckoutError.failedToOpenEnrichedURL
         }
-        isShowingInAppBrowser = browserStyle != .externalBrowser
+        isShowingInAppBrowser = effectiveStyle != .externalBrowser
         startForegroundObserver()
         return .opened
     }
 
     @MainActor
-    func observeCheckout(paywallSession: PaywallSession, entitledProductIdsBeforeCheckout: Set<String>, secondTry: WebSecondTryConfig?) {
+    func observeCheckout(
+        paywallSession: PaywallSession,
+        entitledProductIdsBeforeCheckout: Set<String>,
+        secondTry: WebSecondTryConfig?,
+        browserStyle: WebCheckoutBrowserStyle? = nil
+    ) {
         let observation = CheckoutObservation(
             paywallSession: paywallSession,
             entitledProductIdsBeforeCheckout: entitledProductIdsBeforeCheckout,
             secondTry: secondTry,
+            browserStyle: browserStyle ?? resolvedBrowserStyle(for: paywallSession),
             addedAt: Date()
         )
         activeCheckoutObservations[paywallSession.sessionId] = observation
@@ -893,7 +963,7 @@ public class ExternalWebCheckoutManager: NSObject {
         }
         let delays = Self.purchaseCheckDelays(
             fromSuccessRedirect: fromSuccessRedirect,
-            inAppBrowser: resolvedBrowserStyle(for: newestObservation.paywallSession) != .externalBrowser
+            inAppBrowser: newestObservation.browserStyle != .externalBrowser
         )
         let oldestOpenedAt = activeCheckoutObservations.values.min(by: { $0.addedAt < $1.addedAt })?.addedAt
 
@@ -918,7 +988,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 retries: delays.count,
                 msSinceOpen: oldestOpenedAt.map { msSince($0) },
                 fromSuccessRedirect: fromSuccessRedirect,
-                browserStyle: resolvedBrowserStyle(for: newestObservation.paywallSession).rawValue
+                browserStyle: newestObservation.browserStyle.rawValue
             ),
             scope: newestObservation.paywallSession.observabilityScope
         )
@@ -1004,7 +1074,7 @@ public class ExternalWebCheckoutManager: NSObject {
                         retryAttempt: retryAttempt,
                         msSinceOpen: msSince(observation.addedAt),
                         wasRestore: false,
-                        browserStyle: resolvedBrowserStyle(for: observation.paywallSession).rawValue
+                        browserStyle: observation.browserStyle.rawValue
                     ),
                     scope: observation.paywallSession.observabilityScope
                 )
@@ -1046,7 +1116,7 @@ public class ExternalWebCheckoutManager: NSObject {
                     retryAttempt: retryAttempt,
                     msSinceOpen: msSince(restored.observation.addedAt),
                     wasRestore: true,
-                    browserStyle: resolvedBrowserStyle(for: restored.observation.paywallSession).rawValue
+                    browserStyle: restored.observation.browserStyle.rawValue
                 ),
                 scope: restored.observation.paywallSession.observabilityScope
             )
@@ -1082,7 +1152,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 redirectKind: redirectKind.rawValue,
                 msSinceOpen: msSince(newest.addedAt),
                 observationCount: activeCheckoutObservations.count,
-                browserStyle: resolvedBrowserStyle(for: newest.paywallSession).rawValue
+                browserStyle: newest.browserStyle.rawValue
             ),
             scope: newest.paywallSession.observabilityScope
         )
@@ -1124,7 +1194,7 @@ public class ExternalWebCheckoutManager: NSObject {
             // nothing until the next entitlement read, which is preferred over every
             // cancelled session staying able to claim an unrelated purchase.
             let abandoned = activeCheckoutObservations.values
-                .filter { resolvedBrowserStyle(for: $0.paywallSession) != .externalBrowser }
+                .filter { $0.browserStyle != .externalBrowser }
                 .map(\.paywallSession)
             for paywallSession in abandoned {
                 stopObserving(paywallSession: paywallSession)

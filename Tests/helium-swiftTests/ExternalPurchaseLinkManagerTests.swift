@@ -105,7 +105,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         let result = try await manager.authorizeLinkOut(browserStyle: .safariSheet)
 
         XCTAssertEqual(result, .cancelled(storeCountryCode: "NL"))
-        XCTAssertEqual(provider.recordedCalls, ["isEligible", "showNotice(withinApp)"])
+        XCTAssertEqual(provider.recordedCalls, ["isEligible", "showNotice(browser)"])
         XCTAssertNil(manager.latestTokens())
     }
 
@@ -163,8 +163,122 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         )
         XCTAssertEqual(
             provider.recordedCalls,
-            ["isEligible", "showNotice(withinApp)", "token(ACQUISITION)", "token(SERVICES)"]
+            ["isEligible", "showNotice(browser)", "token(ACQUISITION)", "token(SERVICES)"]
         )
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_euStorefront_forcesExternalBrowserAndBrowserNoticeForEveryInAppStyle() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_eu_browser_style"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .stripe)
+        defer {
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        let inAppStyles: [WebCheckoutBrowserStyle] = [.safariSheet, .safariFullScreen, .inAppWebView]
+        for configuredStyle in inAppStyles {
+            let provider = StubExternalPurchaseProvider(
+                eligible: true,
+                noticeOutcome: .continued,
+                tokensByType: ["ACQUISITION": "acq_eu", "SERVICES": "svc_eu"]
+            )
+            let linkManager = ExternalPurchaseLinkManager(
+                provider: provider,
+                storeCountryCodeProvider: { "DE" }
+            )
+            var presentedStyles: [WebCheckoutBrowserStyle] = []
+            let checkoutManager = ExternalWebCheckoutManager(
+                provider: .stripe,
+                entitlementsSource: EmptyWebEntitlementsSource(provider: .stripe),
+                externalPurchaseLinkManager: linkManager,
+                checkoutPresenter: { _, style, _, _ in
+                    presentedStyles.append(style)
+                    return true
+                }
+            )
+
+            var info = makeTestPaywallInfo()
+            info.webCheckoutBrowserStyle = configuredStyle
+            info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu"])
+            let session = makeTestSession(paywallInfo: info)
+
+            let outcome = try await checkoutManager.startCheckoutFlow(
+                for: "prod_a:price_a",
+                triggerName: "test_trigger",
+                paywallSession: session
+            )
+
+            XCTAssertEqual(outcome, .opened, "Expected EU checkout with configured style \(configuredStyle) to open")
+            XCTAssertEqual(
+                presentedStyles,
+                [.externalBrowser],
+                "Expected EU checkout with configured style \(configuredStyle) to open in external browser"
+            )
+            XCTAssertEqual(
+                provider.recordedCalls,
+                ["isEligible", "showNotice(browser)", "token(ACQUISITION)", "token(SERVICES)"],
+                "Expected EU checkout with configured style \(configuredStyle) to show .browser notice"
+            )
+            checkoutManager.stopObserving(paywallSession: session)
+        }
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_usStorefront_preservesConfiguredInAppStyleWithNoStoreKitCalls() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_us_browser_style"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .stripe)
+        defer {
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        let inAppStyles: [WebCheckoutBrowserStyle] = [.safariSheet, .safariFullScreen, .inAppWebView]
+        for configuredStyle in inAppStyles {
+            let provider = StubExternalPurchaseProvider(
+                eligible: true,
+                noticeOutcome: .continued,
+                tokensByType: ["ACQUISITION": "acq_unused", "SERVICES": "svc_unused"]
+            )
+            let linkManager = ExternalPurchaseLinkManager(
+                provider: provider,
+                storeCountryCodeProvider: { "US" }
+            )
+            var presentedStyles: [WebCheckoutBrowserStyle] = []
+            let checkoutManager = ExternalWebCheckoutManager(
+                provider: .stripe,
+                entitlementsSource: EmptyWebEntitlementsSource(provider: .stripe),
+                externalPurchaseLinkManager: linkManager,
+                checkoutPresenter: { _, style, _, _ in
+                    presentedStyles.append(style)
+                    return true
+                }
+            )
+
+            var info = makeTestPaywallInfo()
+            info.webCheckoutBrowserStyle = configuredStyle
+            info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/us"])
+            let session = makeTestSession(paywallInfo: info)
+
+            let outcome = try await checkoutManager.startCheckoutFlow(
+                for: "prod_a:price_a",
+                triggerName: "test_trigger",
+                paywallSession: session
+            )
+
+            XCTAssertEqual(outcome, .opened, "Expected US checkout with configured style \(configuredStyle) to open")
+            XCTAssertEqual(
+                presentedStyles,
+                [configuredStyle],
+                "Expected US checkout to preserve configured style \(configuredStyle)"
+            )
+            XCTAssertEqual(
+                provider.recordedCalls,
+                [],
+                "Expected US checkout with configured style \(configuredStyle) to make no StoreKit external purchase calls"
+            )
+            checkoutManager.stopObserving(paywallSession: session)
+        }
     }
 
     @MainActor
@@ -279,6 +393,11 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         )
         XCTAssertNil(withoutTokens["externalPurchaseTokens"])
     }
+}
+
+private final class EmptyWebEntitlementsSource: HeliumPaymentEntitlementsSource, @unchecked Sendable {
+    override func refreshEntitlements() async {}
+    override func purchasedHeliumProductIds() async -> Set<String> { [] }
 }
 
 private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProviding, @unchecked Sendable {
