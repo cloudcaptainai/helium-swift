@@ -1656,11 +1656,14 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         let unitPrice = try XCTUnwrap((item["price"] as? [String: Any])?["unit_price"] as? [String: Any])
         XCTAssertEqual(unitPrice["amount"] as? String, "499")
         XCTAssertEqual(unitPrice["currency_code"] as? String, "USD")
+        XCTAssertEqual(item["tax_rate"] as? Double, 0)
 
         let recurring = try XCTUnwrap(data["recurring_totals"] as? [String: Any])
         XCTAssertEqual(recurring["total"] as? Double, 4.99)
+        XCTAssertEqual(recurring["subtotal"] as? Double, 4.99)
         let totals = try XCTUnwrap(data["totals"] as? [String: Any])
         XCTAssertEqual(totals["total"] as? Double, 0)
+        XCTAssertEqual(totals["subtotal"] as? Double, 0)
 
         let discount = try XCTUnwrap(data["discount"] as? [String: Any])
         XCTAssertEqual(discount["id"] as? String, "disc_x")
@@ -1701,9 +1704,10 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         }
 
         let item = try XCTUnwrap((data["items"] as? [[String: Any]])?.first)
-        for key in ["id", "quantity", "totals", "recurring_totals", "product", "price_id", "tax_rate"] {
+        for key in ["id", "quantity", "totals", "recurring_totals", "product", "price_id"] {
             XCTAssertNil(item[key], "items[].\(key) should be dropped by the trim")
         }
+        XCTAssertNotNil(item["tax_rate"], "items[].tax_rate must be preserved for localized VAT calculation")
         let price = try XCTUnwrap(item["price"] as? [String: Any])
         XCTAssertEqual(Set(price.keys), ["unit_price"], "items[].price should only contain unit_price")
 

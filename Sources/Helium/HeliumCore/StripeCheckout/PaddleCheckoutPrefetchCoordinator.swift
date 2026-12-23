@@ -387,8 +387,11 @@ final class PaddleCheckoutPrefetchCoordinator {
         }
 
         for key in ["recurring_totals", "totals"] {
-            if let dict = raw[key] as? [String: Any], let total = dict["total"] {
-                trimmed[key] = ["total": total]
+            if let dict = raw[key] as? [String: Any] {
+                var trimmedTotals: [String: Any] = [:]
+                if let total = dict["total"] { trimmedTotals["total"] = total }
+                if let subtotal = dict["subtotal"] { trimmedTotals["subtotal"] = subtotal }
+                if !trimmedTotals.isEmpty { trimmed[key] = trimmedTotals }
             }
         }
 
@@ -411,6 +414,7 @@ final class PaddleCheckoutPrefetchCoordinator {
         var out: [String: Any] = [:]
         if let billing = item["billing_cycle"] { out["billing_cycle"] = billing }
         if let trial = item["trial_period"] { out["trial_period"] = trial }
+        if let taxRate = item["tax_rate"] { out["tax_rate"] = taxRate }
         if let price = item["price"] as? [String: Any], let unit = price["unit_price"] {
             out["price"] = ["unit_price": unit]
         }

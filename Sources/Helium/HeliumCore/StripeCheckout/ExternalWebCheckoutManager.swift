@@ -447,7 +447,9 @@ public class ExternalWebCheckoutManager: NSObject {
         paddleAlreadyEntitled: [String: Any]? = nil,
         paywallTraits: HeliumUserTraits? = nil,
         webSecondTryConfig: [String: Any]? = nil,
-        analytics: [String: Any]? = nil
+        analytics: [String: Any]? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        storeCountryCode: String? = AppStoreCountryHelper.shared.getStoreCountryCode()
     ) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw WebCheckoutError.invalidBaseURLForComponents
@@ -487,6 +489,19 @@ public class ExternalWebCheckoutManager: NSObject {
 
         ctx["environment"] = AppReceiptsHelper.shared.getEnvironment()
         ctx["trigger"] = triggerName
+
+        let normalizedLanguages = preferredLanguages
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !normalizedLanguages.isEmpty {
+            ctx["locale"] = ["preferredLanguages": normalizedLanguages]
+        }
+        if let normalizedCountry = storeCountryCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased(),
+           !normalizedCountry.isEmpty {
+            ctx["countryCode"] = normalizedCountry
+        }
 
         // Emit the exact traits the in-app paywall injected (frozen at display time), so a
         // paywall opened in the external browser reads the same customPaywallTraits.
