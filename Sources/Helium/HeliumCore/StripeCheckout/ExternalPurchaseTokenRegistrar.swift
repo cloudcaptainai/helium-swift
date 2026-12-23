@@ -22,7 +22,7 @@ final class ExternalPurchaseTokenRegistrar {
 
         var key: String { scope + ":" + externalPurchaseId.lowercased() }
 
-        func requestBody(apiKey: String) -> [String: Any] {
+        func requestBody(apiKey: String, registrationToken: String?) -> [String: Any] {
             var body: [String: Any] = [
                 "apiKey": apiKey,
                 "externalPurchaseId": externalPurchaseId,
@@ -35,35 +35,36 @@ final class ExternalPurchaseTokenRegistrar {
             ]
             body["tokenCreationDate"] = tokenCreationDate
             body["paywallSessionId"] = paywallSessionId
+            if let registrationToken, !registrationToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                body["registrationToken"] = registrationToken
+            }
             return body
         }
     }
 
     private static let storageKey = "heliumPendingExternalPurchaseRegistrations"
     private static let maximumPendingCount = 50
-    private let defaults: UserDefaults
+    private let storage: HeliumStorage
     private let client: HeliumPaymentAPIClient
     private var pending: [Registration]
     private var inFlight: Set<String> = []
+    private var retryRequested: Set<String> = []
+    private var retryPassRequested = false
     private var retryTask: Task<Void, Never>?
     private var foregroundObserver: NSObjectProtocol?
 
-    init(defaults: UserDefaults = .standard, client: HeliumPaymentAPIClient = .shared) {
-        self.defaults = defaults
+    init(storage: HeliumStorage = .shared, client: HeliumPaymentAPIClient = .shared) {
+        self.storage = storage
         self.client = client
-        if let data = defaults.data(forKey: Self.storageKey),
-           let registrations = try? JSONDecoder().decode([Registration].self, from: data) {
-            pending = Array(registrations.suffix(Self.maximumPendingCount))
-        } else {
-            pending = []
-        }
+        let registrations: [Registration] = storage.codable(forKey: Self.storageKey) ?? []
+        pending = Array(registrations.suffix(Self.maximumPendingCount))
     }
 
     func start() {
 #if canImport(UIKit) && !os(watchOS)
         if foregroundObserver == nil {
             foregroundObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
             ) { [weak self] _ in
                 Task { @MainActor in self?.retryPendingRegistrations() }
             }
@@ -114,19 +115,36 @@ final class ExternalPurchaseTokenRegistrar {
 
     @discardableResult
     func retryPendingRegistrations() -> Task<Void, Never>? {
-        if let retryTask { return retryTask }
+        retryPendingRegistrations(recordInFlight: true)
+    }
+
+    @discardableResult
+    private func retryPendingRegistrations(recordInFlight: Bool) -> Task<Void, Never>? {
         guard let apiKey = Helium.lastApiKeyUsed else { return nil }
         let baseURL = client.heliumBaseURL
         let scope = Self.scope(apiKey: apiKey, baseURL: baseURL)
-        let registrations = pending.filter { $0.scope == scope && !inFlight.contains($0.key) }
+        let scopedRegistrations = pending.filter { $0.scope == scope }
+        if recordInFlight {
+            for registration in scopedRegistrations where inFlight.contains(registration.key) {
+                retryRequested.insert(registration.key)
+            }
+        }
+        if let retryTask {
+            if !recordInFlight { retryPassRequested = true }
+            return retryTask
+        }
+        let registrations = scopedRegistrations.filter { !inFlight.contains($0.key) }
         guard !registrations.isEmpty else { return nil }
         retryTask = Task {
-            defer { retryTask = nil }
+            defer {
+                retryTask = nil
+                if retryPassRequested {
+                    retryPassRequested = false
+                    retryPendingRegistrations(recordInFlight: false)
+                }
+            }
             for registration in registrations {
-                guard Helium.lastApiKeyUsed == apiKey, client.heliumBaseURL == baseURL else { break }
-#if canImport(UIKit) && !os(watchOS)
-                guard UIApplication.shared.applicationState != .background else { break }
-#endif
+                guard canRetry(apiKey: apiKey, baseURL: baseURL) else { break }
                 await send(registration, apiKey: apiKey, baseURL: baseURL)?.value
             }
         }
@@ -139,10 +157,19 @@ final class ExternalPurchaseTokenRegistrar {
             return nil
         }
         return ExternalPurchaseRegistrationBackgroundTask().run {
-            defer { self.inFlight.remove(registration.key) }
+            defer {
+                self.inFlight.remove(registration.key)
+                if self.retryRequested.remove(registration.key) != nil,
+                   self.pending.contains(where: { $0.key == registration.key }),
+                   self.canRetry(apiKey: apiKey, baseURL: baseURL) {
+                    self.retryPendingRegistrations(recordInFlight: false)
+                }
+            }
             guard !Task.isCancelled else { return }
             do {
-                try await self.client.post("apple/external-purchase-tokens", body: registration.requestBody(apiKey: apiKey), baseURL: baseURL)
+                let registrationToken = self.registrationToken(apiKey: apiKey, baseURL: baseURL)
+                let body = registration.requestBody(apiKey: apiKey, registrationToken: registrationToken)
+                try await self.client.post("apple/external-purchase-tokens", body: body, baseURL: baseURL)
             } catch HeliumPaymentAPIError.serverError(let statusCode, _)
                 where (400..<500).contains(statusCode) && statusCode != 408 && statusCode != 429 {
                 // A retry cannot fix a rejected registration.
@@ -156,10 +183,26 @@ final class ExternalPurchaseTokenRegistrar {
 
     private func persistPending() {
         if pending.isEmpty {
-            defaults.removeObject(forKey: Self.storageKey)
-        } else if let data = try? JSONEncoder().encode(pending) {
-            defaults.set(data, forKey: Self.storageKey)
+            storage.remove(forKey: Self.storageKey)
+        } else {
+            storage.setCodable(pending, forKey: Self.storageKey)
         }
+    }
+
+    private func canRetry(apiKey: String, baseURL: String) -> Bool {
+#if canImport(UIKit) && !os(watchOS)
+        guard UIApplication.shared.applicationState != .background else { return false }
+#endif
+        return isCurrentScope(apiKey: apiKey, baseURL: baseURL)
+    }
+
+    private func registrationToken(apiKey: String, baseURL: String) -> String? {
+        guard isCurrentScope(apiKey: apiKey, baseURL: baseURL) else { return nil }
+        return HeliumFetchedConfigManager.shared.fetchedConfig?.externalPurchaseRegistrationToken
+    }
+
+    private func isCurrentScope(apiKey: String, baseURL: String) -> Bool {
+        Helium.lastApiKeyUsed == apiKey && client.heliumBaseURL == baseURL
     }
 
     private static func scope(apiKey: String, baseURL: String) -> String {

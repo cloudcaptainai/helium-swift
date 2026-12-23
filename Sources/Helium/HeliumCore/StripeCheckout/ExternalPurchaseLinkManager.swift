@@ -68,9 +68,10 @@ struct ExternalPurchaseTokenClaims: Decodable, Equatable, Sendable {
             base64 += String(repeating: "=", count: 4 - remainder)
         }
         guard let data = Data(base64Encoded: base64),
-              let claims = try? JSONDecoder().decode(Self.self, from: data),
-              UUID(uuidString: claims.externalPurchaseId) != nil else { return nil }
-        return claims
+              let claims = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        let id = claims.externalPurchaseId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+        return Self(externalPurchaseId: id, tokenCreationDate: claims.tokenCreationDate)
     }
 }
 

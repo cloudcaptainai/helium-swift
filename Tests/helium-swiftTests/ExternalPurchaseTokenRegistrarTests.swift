@@ -19,14 +19,81 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     func testSkipsInvalidTokensAndAllowsMissingCreationDate() {
         XCTAssertNil(ExternalPurchaseTokenClaims.decode(" "))
         XCTAssertNil(ExternalPurchaseTokenClaims.decode("not a token"))
-        let invalidId = Data(#"{"externalPurchaseId":"invalid"}"#.utf8).base64EncodedString()
+        let invalidId = Data(#"{"externalPurchaseId":"   "}"#.utf8).base64EncodedString()
         XCTAssertNil(ExternalPurchaseTokenClaims.decode(invalidId))
 
-        let encoded = Data(#"{"externalPurchaseId":"\#(externalPurchaseId)"}"#.utf8).base64EncodedString()
+        let sandboxId = "SANDBOX" + externalPurchaseId
+        let encoded = Data(#"{"externalPurchaseId":" \#(sandboxId) "}"#.utf8).base64EncodedString()
         let decoded = ExternalPurchaseTokens(acquisition: invalidId, services: encoded).decoded
         XCTAssertEqual(decoded.map(\.type), [.services])
-        XCTAssertEqual(decoded.first?.claims.externalPurchaseId, externalPurchaseId)
+        XCTAssertEqual(decoded.first?.claims.externalPurchaseId, sandboxId)
         XCTAssertNil(decoded.first?.claims.tokenCreationDate)
+    }
+
+    @MainActor
+    func testRegistrationSendsOptionalAuthorizationFromOnLaunch() async throws {
+        let originalConfig = HeliumFetchedConfigManager.shared.fetchedConfig
+        let originalConfigJSON = HeliumFetchedConfigManager.shared.fetchedConfigJSON
+        defer {
+            if let originalConfig {
+                HeliumFetchedConfigManager.shared.injectConfigForTesting(originalConfig, json: originalConfigJSON)
+            } else {
+                HeliumFetchedConfigManager.reset()
+            }
+        }
+        try await withRegistrar { registrar, _ in
+            stubStatus(204)
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            let registrationTokens: [String?] = [nil, "test_signed_registration_token", " "]
+            for registrationToken in registrationTokens {
+                var response: [String: Any] = [
+                    "triggerToPaywalls": [:],
+                    "segmentBrowserWriteKey": "",
+                    "segmentAnalyticsEndpoint": "",
+                    "fetchedConfigID": UUID().uuidString
+                ]
+                response["externalPurchaseRegistrationToken"] = registrationToken
+                let data = try JSONSerialization.data(withJSONObject: response)
+                let config = try JSONDecoder().decode(HeliumFetchedConfig.self, from: data)
+                HeliumFetchedConfigManager.shared.injectConfigForTesting(config)
+
+                let task = try XCTUnwrap(register(token, with: registrar).first)
+                await task.value
+                let requestData = try XCTUnwrap(MockURLProtocol.capturedRequests.last?.httpBody)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: requestData) as? [String: Any])
+                if let registrationToken, registrationToken != " " {
+                    XCTAssertEqual(body["registrationToken"] as? String, registrationToken)
+                } else {
+                    XCTAssertNil(body["registrationToken"])
+                }
+                XCTAssertEqual(body["apiKey"] as? String, "test_sdk_api_key")
+            }
+            XCTAssertEqual(MockURLProtocol.capturedRequests.count, 3)
+        }
+    }
+
+    @MainActor
+    func testRetryRequestedWhileRegistrationIsInFlightRunsAfterTransientFailure() async throws {
+        try await withRegistrar { registrar, _ in
+            let retried = expectation(description: "Registration retried after transient failure")
+            MockURLProtocol.requestHandler = { request in
+                let isInitialRequest = MockURLProtocol.capturedRequests.count == 1
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: isInitialRequest ? 503 : 204,
+                    httpVersion: nil,
+                    headerFields: nil
+                ))
+                if !isInitialRequest { retried.fulfill() }
+                return (response, Data())
+            }
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            let initial = try XCTUnwrap(register(token, with: registrar).first)
+            XCTAssertNil(registrar.retryPendingRegistrations())
+            await initial.value
+            await fulfillment(of: [retried], timeout: 2)
+            XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
+        }
     }
 
     @MainActor
@@ -149,7 +216,8 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             Helium.lastApiKeyUsed = originalKey
             MockURLProtocol.reset()
         }
-        let makeRegistrar = { ExternalPurchaseTokenRegistrar(defaults: defaults, client: client) }
+        let storage = HeliumStorage(defaults: defaults)
+        let makeRegistrar = { ExternalPurchaseTokenRegistrar(storage: storage, client: client) }
         try await run(makeRegistrar(), makeRegistrar)
     }
 }
