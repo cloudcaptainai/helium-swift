@@ -244,7 +244,8 @@ public class ExternalWebCheckoutManager: NSObject {
         }
 
         let configuredBrowserStyle = resolvedBrowserStyle(for: paywallSession)
-        let isPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(triggerName)
+        let isSimulatedPreviewRun = HeliumFetchedConfigManager.isPreviewTrigger(triggerName) &&
+            HeliumPreviewConfigurationStore.shared.configuration.purchaseMode == .simulated
         let effectiveBrowserStyle: WebCheckoutBrowserStyle
         let resolvedStoreCountryCode: String?
         let externalPurchaseTokens: ExternalPurchaseTokens?
@@ -253,7 +254,7 @@ public class ExternalWebCheckoutManager: NSObject {
             do {
                 externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
                     browserStyle: configuredBrowserStyle,
-                    isPreviewRun: isPreviewRun
+                    isSimulatedPreviewRun: isSimulatedPreviewRun
                 )
             } catch let authError as ExternalPurchaseLinkAuthorizationError {
                 switch authError {

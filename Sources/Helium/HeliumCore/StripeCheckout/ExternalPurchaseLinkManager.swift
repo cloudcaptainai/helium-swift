@@ -203,20 +203,23 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         Self.normalizedCountryCode(await storeCountryCodeProvider())
     }
 
+    /// Maximum time on-launch pre-fetch waits for StoreKit custom-link eligibility warm-up.
+    static let eligibilityWarmUpWaitBudget: TimeInterval = 2.0
+
     /// Resolves the checkout browser style allowed for the given storefront.
     /// Apple's EU External Purchase Link-Out terms (Attachment 14, section 3.3(B))
     /// require link-out offers to open in the device's default external browser rather
-    /// than an in-app web view or Safari sheet. Non-EU storefronts and preview runs
-    /// keep the server-configured style unchanged.
+    /// than an in-app web view or Safari sheet. Non-EU storefronts and simulated preview
+    /// runs keep the server-configured style unchanged.
     static func effectiveBrowserStyle(
         configuredStyle: WebCheckoutBrowserStyle,
         storeCountryCode: String?,
-        isPreviewRun: Bool = false
+        isSimulatedPreviewRun: Bool = false
     ) -> WebCheckoutBrowserStyle {
-        guard !isPreviewRun, isEUStorefront(storeCountryCode) else {
-            return configuredStyle
+        if !isSimulatedPreviewRun && isEUStorefront(storeCountryCode) {
+            return .externalBrowser
         }
-        return .externalBrowser
+        return configuredStyle
     }
 
     func latestTokens() -> ExternalPurchaseTokens? {
@@ -322,17 +325,18 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
 
     /// Enforces StoreKit's EU external purchase link-out flow before opening web checkout.
     ///
-    /// Confirmed non-EU storefronts and preview triggers return `.notRequired` immediately
-    /// without invoking StoreKit. Confirmed EU storefronts require OS support,
-    /// `AppStore.canMakePayments`, `ExternalPurchaseCustomLink.isEligible`, and user
-    /// confirmation on Apple's `.browser` disclosure sheet. When the storefront is unknown
-    /// (nil), StoreKit eligibility is checked: if eligible, the `.browser` disclosure sheet
-    /// and token fetch run; otherwise `.notRequired(..., storefrontUnknown: true)` is returned.
+    /// Confirmed non-EU storefronts and simulated preview runs return `.notRequired`
+    /// immediately without invoking StoreKit. Confirmed EU storefronts (including non-simulated
+    /// Control Panel previews) require OS support, `AppStore.canMakePayments`,
+    /// `ExternalPurchaseCustomLink.isEligible`, and user confirmation on Apple's `.browser`
+    /// disclosure sheet. When the storefront is unknown (nil), StoreKit eligibility is checked:
+    /// if eligible, the `.browser` disclosure sheet and token fetch run; otherwise
+    /// `.notRequired(..., storefrontUnknown: true)` is returned.
     @MainActor
     func authorizeLinkOut(
         browserStyle: WebCheckoutBrowserStyle,
         storeCountryCodeOverride: String? = nil,
-        isPreviewRun: Bool = false
+        isSimulatedPreviewRun: Bool = false
     ) async throws -> ExternalPurchaseLinkAuthorizationResult {
         let rawCountryCode: String?
         if let storeCountryCodeOverride {
@@ -343,7 +347,7 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
 
         let normalizedCountry = Self.normalizedCountryCode(rawCountryCode)
 
-        if isPreviewRun {
+        if isSimulatedPreviewRun {
             return .notRequired(storeCountryCode: normalizedCountry)
         }
 
@@ -376,7 +380,7 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             let effectiveStyle = Self.effectiveBrowserStyle(
                 configuredStyle: browserStyle,
                 storeCountryCode: normalizedCountry,
-                isPreviewRun: false
+                isSimulatedPreviewRun: false
             )
             return try await presentNoticeAndFetchTokens(
                 noticeStyle: ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveStyle),

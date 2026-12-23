@@ -51,7 +51,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testAuthorizeLinkOut_previewRunInEU_skipsStoreKitChecks() async throws {
+    func testAuthorizeLinkOut_simulatedPreviewRunInEU_skipsStoreKitChecks() async throws {
         let provider = StubExternalPurchaseProvider(eligible: false)
         let manager = ExternalPurchaseLinkManager(
             provider: provider,
@@ -60,7 +60,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
         let result = try await manager.authorizeLinkOut(
             browserStyle: .externalBrowser,
-            isPreviewRun: true
+            isSimulatedPreviewRun: true
         )
 
         XCTAssertEqual(result, .notRequired(storeCountryCode: "DE"))
@@ -620,6 +620,94 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         XCTAssertEqual(try decodeCtxFromCheckoutURL(presentedURLs[0])["countryCode"] as? String, "US")
         XCTAssertEqual(try decodeCtxFromCheckoutURL(presentedURLs[1])["countryCode"] as? String, "FR")
         XCTAssertEqual(provider.recordedCalls, [])
+    }
+
+    @MainActor
+    func testStartCheckoutFlow_euPaddlePreview_simulatedSkipsStoreKitWhileRealRunsEUFlow() async throws {
+        Helium.lastApiKeyUsed = "test_api_key_eu_preview_mode"
+        Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .paddle)
+        let previousPurchaseMode = HeliumPreviewConfigurationStore.shared.purchaseMode
+        defer {
+            HeliumPreviewConfigurationStore.shared.purchaseMode = previousPurchaseMode
+            Helium.lastApiKeyUsed = nil
+            Helium.config.disableExternalWebCheckout()
+        }
+
+        var info = makeTestPaywallInfo()
+        info.webCheckoutBrowserStyle = .safariSheet
+        info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu-preview"])
+
+        // Simulated preview skips StoreKit and preserves configured browser style.
+        HeliumPreviewConfigurationStore.shared.purchaseMode = .simulated
+        let simulatedProvider = StubExternalPurchaseProvider(apiAvailable: false, eligible: false)
+        let simulatedLinkManager = ExternalPurchaseLinkManager(
+            provider: simulatedProvider,
+            storeCountryCodeProvider: { "DE" }
+        )
+        var simulatedStyles: [WebCheckoutBrowserStyle] = []
+        let simulatedCheckoutManager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: EmptyWebEntitlementsSource(provider: .paddle),
+            externalPurchaseLinkManager: simulatedLinkManager,
+            checkoutPresenter: { _, style, _, _ in
+                simulatedStyles.append(style)
+                return true
+            }
+        )
+        let simulatedSession = PaywallSession(
+            trigger: HELIUM_PREVIEW_TRIGGER,
+            paywallInfo: info,
+            fallbackType: .notFallback,
+            presentationContext: .empty
+        )
+        let simulatedOutcome = try await simulatedCheckoutManager.startCheckoutFlow(
+            for: "prod_a:price_a",
+            triggerName: HELIUM_PREVIEW_TRIGGER,
+            paywallSession: simulatedSession
+        )
+        XCTAssertEqual(simulatedOutcome, .opened)
+        XCTAssertEqual(simulatedStyles, [.safariSheet])
+        XCTAssertEqual(simulatedProvider.recordedCalls, [])
+        simulatedCheckoutManager.stopObserving(paywallSession: simulatedSession)
+
+        // Real-purchase preview runs Apple's EU disclosure sheet and forces external browser.
+        HeliumPreviewConfigurationStore.shared.purchaseMode = .real
+        let realProvider = StubExternalPurchaseProvider(
+            eligible: true,
+            noticeOutcome: .continued,
+            tokensByType: ["ACQUISITION": "acq_preview"]
+        )
+        let realLinkManager = ExternalPurchaseLinkManager(
+            provider: realProvider,
+            storeCountryCodeProvider: { "DE" }
+        )
+        var realStyles: [WebCheckoutBrowserStyle] = []
+        let realCheckoutManager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: EmptyWebEntitlementsSource(provider: .paddle),
+            externalPurchaseLinkManager: realLinkManager,
+            checkoutPresenter: { _, style, _, _ in
+                realStyles.append(style)
+                return true
+            }
+        )
+        let realSession = PaywallSession(
+            trigger: HELIUM_PREVIEW_TRIGGER,
+            paywallInfo: info,
+            fallbackType: .notFallback,
+            presentationContext: .empty
+        )
+        ActivePaywallSessions.markOpen(sessionId: realSession.sessionId)
+        defer { ActivePaywallSessions.remove(sessionId: realSession.sessionId) }
+        let realOutcome = try await realCheckoutManager.startCheckoutFlow(
+            for: "prod_a:price_a",
+            triggerName: HELIUM_PREVIEW_TRIGGER,
+            paywallSession: realSession
+        )
+        XCTAssertEqual(realOutcome, .opened)
+        XCTAssertEqual(realStyles, [.externalBrowser])
+        XCTAssertEqual(Array(realProvider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
+        realCheckoutManager.stopObserving(paywallSession: realSession)
     }
 
     @MainActor

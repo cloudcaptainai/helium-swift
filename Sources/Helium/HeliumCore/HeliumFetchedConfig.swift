@@ -304,7 +304,7 @@ public class HeliumFetchedConfigManager {
             async let webApplePayReadiness: Void = WebApplePayAvailability.shared.prepareForRequest()
             async let screenInfo: Void = ScreenInfoHelper.shared.warmUpIfNeeded()
             async let externalPurchaseEligibility: Void? = withTimeoutAbandoningOperation(
-                milliseconds: UInt64(ApplePayHelper.warmUpWaitBudget * 1_000)
+                milliseconds: UInt64(ExternalPurchaseLinkManager.eligibilityWarmUpWaitBudget * 1_000)
             ) {
                 _ = await ExternalPurchaseLinkManager.shared.refreshCustomLinkEligibility()
             }
