@@ -602,6 +602,48 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         let defaultBody = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: .paddle)
         XCTAssertNil(defaultBody["externalPurchaseTokens"])
     }
+
+    // MARK: - Launch eligibility reporting
+
+    func testRefreshCustomLinkEligibility_cachesResultAndFailsClosed() async {
+        let eligibleProvider = StubExternalPurchaseProvider(eligible: true)
+        let eligibleManager = ExternalPurchaseLinkManager(provider: eligibleProvider)
+        XCTAssertFalse(eligibleManager.isCustomLinkEligible())
+
+        let refreshedEligible = await eligibleManager.refreshCustomLinkEligibility()
+        XCTAssertTrue(refreshedEligible)
+        XCTAssertTrue(eligibleManager.isCustomLinkEligible())
+        XCTAssertEqual(eligibleProvider.recordedCalls, ["isEligible"])
+
+        let ineligibleProvider = StubExternalPurchaseProvider(eligible: false)
+        let ineligibleManager = ExternalPurchaseLinkManager(provider: ineligibleProvider)
+        let refreshedIneligible = await ineligibleManager.refreshCustomLinkEligibility()
+        XCTAssertFalse(refreshedIneligible)
+        XCTAssertFalse(ineligibleManager.isCustomLinkEligible())
+        XCTAssertEqual(ineligibleProvider.recordedCalls, ["isEligible"])
+
+        let paymentsDisabledProvider = StubExternalPurchaseProvider(canPay: false, eligible: true)
+        let paymentsDisabledManager = ExternalPurchaseLinkManager(provider: paymentsDisabledProvider)
+        let refreshedPaymentsDisabled = await paymentsDisabledManager.refreshCustomLinkEligibility()
+        XCTAssertFalse(refreshedPaymentsDisabled)
+        XCTAssertFalse(paymentsDisabledManager.isCustomLinkEligible())
+        XCTAssertEqual(paymentsDisabledProvider.recordedCalls, [])
+
+        let oldOSProvider = StubExternalPurchaseProvider(apiAvailable: false, eligible: true)
+        let oldOSManager = ExternalPurchaseLinkManager(provider: oldOSProvider)
+        let refreshedOldOS = await oldOSManager.refreshCustomLinkEligibility()
+        XCTAssertFalse(refreshedOldOS)
+        XCTAssertFalse(oldOSManager.isCustomLinkEligible())
+        XCTAssertEqual(oldOSProvider.recordedCalls, [])
+    }
+
+    func testUserContextPayload_includesIsExternalPurchaseCustomLinkEligibleBoolean() {
+        let payload = CodableUserContext.create(userTraits: nil).buildRequestPayload()
+        XCTAssertEqual(
+            payload["isExternalPurchaseCustomLinkEligible"] as? Bool,
+            ExternalPurchaseLinkManager.shared.isCustomLinkEligible()
+        )
+    }
 }
 
 private final class EmptyWebEntitlementsSource: HeliumPaymentEntitlementsSource, @unchecked Sendable {

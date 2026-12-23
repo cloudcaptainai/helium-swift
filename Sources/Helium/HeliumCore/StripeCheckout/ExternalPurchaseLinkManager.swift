@@ -161,6 +161,7 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     private let tokenFetchTimeoutMs: UInt64
 
     @HeliumAtomic private var cachedTokenState: (storeCountryCode: String?, tokens: ExternalPurchaseTokens)? = nil
+    @HeliumAtomic private var cachedCustomLinkEligibility: Bool = false
 
     init(
         provider: ExternalPurchaseCustomLinkProviding = StoreKitExternalPurchaseCustomLinkProvider(),
@@ -214,6 +215,25 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
 
     func clearCachedTokens() {
         cachedTokenState = nil
+    }
+
+    /// Synchronous read of the latest `ExternalPurchaseCustomLink.isEligible` check.
+    /// Defaults to `false` (fail closed) until `refreshCustomLinkEligibility()` completes.
+    func isCustomLinkEligible() -> Bool {
+        cachedCustomLinkEligibility
+    }
+
+    /// Queries StoreKit's `ExternalPurchaseCustomLink.isEligible` (after checking OS version and
+    /// `AppStore.canMakePayments`) and caches the result for on-launch `userContext`.
+    @discardableResult
+    func refreshCustomLinkEligibility() async -> Bool {
+        guard provider.isAPIAvailable, provider.canMakePayments() else {
+            cachedCustomLinkEligibility = false
+            return false
+        }
+        let eligible = await provider.isEligible()
+        cachedCustomLinkEligibility = eligible
+        return eligible
     }
 
     /// Requests fresh `ACQUISITION` and `SERVICES` tokens from StoreKit in parallel under
@@ -300,14 +320,18 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             }
 
             guard provider.isAPIAvailable else {
+                cachedCustomLinkEligibility = false
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .unsupportedOSVersion)
             }
 
             guard provider.canMakePayments() else {
+                cachedCustomLinkEligibility = false
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .paymentsDisabled)
             }
 
-            guard await provider.isEligible() else {
+            let eligible = await provider.isEligible()
+            cachedCustomLinkEligibility = eligible
+            guard eligible else {
                 return .ineligible(storeCountryCode: normalizedCountry, reason: .storeKitIneligible)
             }
 
@@ -326,9 +350,14 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         // Unknown storefront (nil): probe StoreKit eligibility so an EU buyer with an
         // unavailable storefront lookup still receives Apple's disclosure sheet and
         // external-browser handoff when StoreKit reports eligible.
-        guard provider.isAPIAvailable,
-              provider.canMakePayments(),
-              await provider.isEligible() else {
+        guard provider.isAPIAvailable, provider.canMakePayments() else {
+            cachedCustomLinkEligibility = false
+            clearCachedTokens()
+            return .notRequired(storeCountryCode: nil, storefrontUnknown: true)
+        }
+        let eligible = await provider.isEligible()
+        cachedCustomLinkEligibility = eligible
+        guard eligible else {
             clearCachedTokens()
             return .notRequired(storeCountryCode: nil, storefrontUnknown: true)
         }
