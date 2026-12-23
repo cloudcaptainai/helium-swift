@@ -626,9 +626,12 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
     func testStartCheckoutFlow_euPaddlePreview_simulatedSkipsStoreKitWhileRealRunsEUFlow() async throws {
         Helium.lastApiKeyUsed = "test_api_key_eu_preview_mode"
         Helium.config.enableExternalWebCheckout(redirectURL: "myapp://checkout-return", paymentProcessors: .paddle)
-        let previousPurchaseMode = HeliumPreviewConfigurationStore.shared.purchaseMode
+        let previewStore = HeliumPreviewConfigurationStore.shared
+        let previousForceSimulation = previewStore.forceExternalCheckoutSimulation
+        let previousPurchaseMode = previewStore.purchaseMode
         defer {
-            HeliumPreviewConfigurationStore.shared.purchaseMode = previousPurchaseMode
+            previewStore.forceExternalCheckoutSimulation = previousForceSimulation
+            previewStore.purchaseMode = previousPurchaseMode
             Helium.lastApiKeyUsed = nil
             Helium.config.disableExternalWebCheckout()
         }
@@ -638,7 +641,8 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         info.additionalPaywallFields = JSON(["webPaywallBundleUrl": "https://checkout.example.com/eu-preview"])
 
         // Simulated preview skips StoreKit and preserves configured browser style.
-        HeliumPreviewConfigurationStore.shared.purchaseMode = .simulated
+        previewStore.forceExternalCheckoutSimulation = false
+        previewStore.purchaseMode = .simulated
         let simulatedProvider = StubExternalPurchaseProvider(apiAvailable: false, eligible: false)
         let simulatedLinkManager = ExternalPurchaseLinkManager(
             provider: simulatedProvider,
