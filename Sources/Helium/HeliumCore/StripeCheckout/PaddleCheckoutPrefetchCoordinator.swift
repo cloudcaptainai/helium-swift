@@ -22,7 +22,7 @@ struct PaddleNonUSBuyerBlocked: LocalizedError {
 
     var errorDescription: String? {
         let country = countryCode.map { " (detected country \($0))" } ?? " (country unavailable)"
-        return "Paddle prefetch blocked for non-US buyer\(country)"
+        return "Paddle prefetch blocked for unsupported buyer country\(country)"
     }
 }
 
@@ -575,6 +575,9 @@ final class PaddleCheckoutPrefetchCoordinator {
         let bffStart = Date()
         // Read once so the block branch and the emitted flag state can't disagree.
         let caModalEnabled = HeliumFetchedConfigManager.shared.isFeatureEnabled(.caConsentModalEnabled)
+        let supportedCountries = Self.normalizedSupportedCountries(
+            HeliumFetchedConfigManager.shared.fetchedConfig?.paddleSupportedCountries
+        )
         do {
             let paddleResult = try await bffClient.createTransactionCheckout(
                 transactionId: banditResponse.transactionId,
@@ -582,7 +585,7 @@ final class PaddleCheckoutPrefetchCoordinator {
                 iosBundleId: iosBundleId
             )
             let isSandboxCheckout = paddleResult.sandbox
-            if !isSimulatedPreviewRun, !isSandboxCheckout, !Self.isUSBuyer(in: paddleResult.rawBody) {
+            if !isSimulatedPreviewRun, !isSandboxCheckout, !Self.isEligibleBuyer(in: paddleResult.rawBody, supportedCountries: supportedCountries) {
                 trackBffCompletion(priceId: priceId, transactionId: banditResponse.transactionId, scope: scope, startedAt: bffStart, chainStartedAt: chainStart, result: .nonUSBlocked(rawBody: paddleResult.rawBody), caConsentModalEnabled: caModalEnabled, isSecondTry: isSecondTry)
                 return .failed(error: PaddleNonUSBuyerBlocked(countryCode: Self.ipGeoCountryCode(in: paddleResult.rawBody)))
             }
@@ -602,8 +605,34 @@ final class PaddleCheckoutPrefetchCoordinator {
         }
     }
 
+    /// Normalizes server-configured ISO 3166-1 alpha-2 country codes eligible for live
+    /// Paddle checkout prefetch. Defaults to `["US"]` when absent, empty, or all-invalid.
+    nonisolated static func normalizedSupportedCountries(_ raw: [String]?) -> Set<String> {
+        guard let raw, !raw.isEmpty else { return ["US"] }
+        let normalized = Set(
+            raw.compactMap { entry -> String? in
+                let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                guard trimmed.count == 2,
+                      trimmed.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) else {
+                    return nil
+                }
+                return trimmed
+            }
+        )
+        return normalized.isEmpty ? ["US"] : normalized
+    }
+
     nonisolated static func isUSBuyer(in rawBody: Data) -> Bool {
         return ipGeoCountryCode(in: rawBody) == "US"
+    }
+
+    nonisolated static func isEligibleBuyerCountry(_ countryCode: String?, supportedCountries: Set<String>) -> Bool {
+        guard let countryCode else { return false }
+        return supportedCountries.contains(countryCode)
+    }
+
+    nonisolated static func isEligibleBuyer(in rawBody: Data, supportedCountries: Set<String>) -> Bool {
+        return isEligibleBuyerCountry(ipGeoCountryCode(in: rawBody), supportedCountries: supportedCountries)
     }
 
     nonisolated static func ipGeoCountryCode(in rawBody: Data) -> String? {

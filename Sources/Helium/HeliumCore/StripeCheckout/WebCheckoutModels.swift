@@ -371,7 +371,7 @@ enum WebCheckoutError: LocalizedError {
             return "Checkout not available for California buyers (detected ZIP \(postalCode))."
         case .nonUSBuyerBlocked(let countryCode):
             let country = countryCode.map { " (detected IP country \($0))" } ?? ""
-            return "Paddle checkout is only available to US buyers\(country)."
+            return "Paddle checkout is not available in this country\(country)."
         case .paddlePrefetchNotReady(let priceIds):
             return "Paddle prefetch did not complete successfully for offered priceIds: \(priceIds.joined(separator: ", "))."
         }

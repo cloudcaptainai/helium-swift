@@ -764,6 +764,129 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         XCTAssertNil(nullBlocked.countryCode)
     }
 
+    func testAwaitOutcome_blocksEUCountryByDefault_whenSupportedCountriesAbsentOrEmpty() async throws {
+        for (priceId, countryCode) in [
+            ("pri_de_off", "DE"),
+            ("pri_fr_off", "FR"),
+            ("pri_no_off", "NO"),
+        ] {
+            let body = try bffBody(
+                checkoutId: "che_\(priceId)",
+                transactionId: "txn_country",
+                countryCode: countryCode
+            )
+            let outcome = await prefetchOutcome(body: body, priceId: priceId)
+            guard case .failed(let error) = outcome else {
+                XCTFail("\(countryCode) must be blocked when paddleSupportedCountries is absent; got \(outcome)")
+                continue
+            }
+            XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
+        }
+
+        var emptyConfig = makeTestConfig(triggers: [:])
+        emptyConfig.paddleSupportedCountries = []
+        injectConfig(emptyConfig)
+        let deBody = try bffBody(checkoutId: "che_de_empty", transactionId: "txn_country", countryCode: "DE")
+        let deOutcome = await prefetchOutcome(body: deBody, priceId: "pri_de_empty")
+        guard case .failed(let deError) = deOutcome else {
+            XCTFail("DE must be blocked when paddleSupportedCountries is empty; got \(deOutcome)")
+            return
+        }
+        XCTAssertEqual((deError as? PaddleNonUSBuyerBlocked)?.countryCode, "DE")
+
+        let usBody = try bffBody(checkoutId: "che_us_empty", transactionId: "txn_country", countryCode: "US")
+        let usOutcome = await prefetchOutcome(body: usBody, priceId: "pri_us_empty")
+        guard case .ready = usOutcome else {
+            XCTFail("US must remain allowed when paddleSupportedCountries is empty; got \(usOutcome)")
+            return
+        }
+    }
+
+    func testAwaitOutcome_allowsServerSentSupportedCountriesAndBlocksOthers() async throws {
+        var config = makeTestConfig(triggers: [:])
+        config.paddleSupportedCountries = ["us", " de ", "FR", "NO", "  ", "INVALID"]
+        injectConfig(config)
+
+        for (priceId, countryCode, shouldPass) in [
+            ("pri_us_on", "US", true),
+            ("pri_de_on", " de ", true),
+            ("pri_fr_on", "FR", true),
+            ("pri_no_on", "NO", true),
+            ("pri_it_on", "IT", false),
+            ("pri_mx_on", "MX", false),
+            ("pri_jp_on", "JP", false),
+        ] {
+            let body = try bffBody(
+                checkoutId: "che_\(priceId)",
+                transactionId: "txn_country",
+                countryCode: countryCode
+            )
+            let outcome = await prefetchOutcome(body: body, priceId: priceId)
+            if shouldPass {
+                guard case .ready = outcome else {
+                    XCTFail("\(countryCode) must be allowed when present in paddleSupportedCountries; got \(outcome)")
+                    continue
+                }
+            } else {
+                guard case .failed(let error) = outcome else {
+                    XCTFail("\(countryCode) must be blocked when absent from paddleSupportedCountries; got \(outcome)")
+                    continue
+                }
+                XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
+            }
+        }
+
+        let missingBody = try bffBody(
+            checkoutId: "che_missing_on",
+            transactionId: "txn_country",
+            includesCountryCode: false
+        )
+        let missingOutcome = await prefetchOutcome(body: missingBody, priceId: "pri_missing_on")
+        guard case .failed(let missingError) = missingOutcome else {
+            XCTFail("Missing country must still be blocked when paddleSupportedCountries is set; got \(missingOutcome)")
+            return
+        }
+        XCTAssertNil((missingError as? PaddleNonUSBuyerBlocked)?.countryCode)
+    }
+
+    func testNormalizedPaddleSupportedCountries_andOnLaunchDecoding() throws {
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(nil), ["US"])
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries([]), ["US"])
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(["", "  ", "USA", "12"]), ["US"])
+        XCTAssertEqual(
+            PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(["us", " de ", "fr", "bad"]),
+            ["US", "DE", "FR"]
+        )
+        XCTAssertEqual(
+            WebCheckoutError.nonUSBuyerBlocked(countryCode: "GB").localizedDescription,
+            "Paddle checkout is not available in this country (detected IP country GB)."
+        )
+
+        let id = UUID().uuidString
+        let jsonWithCountries = """
+        {
+            "triggerToPaywalls": {},
+            "segmentBrowserWriteKey": "k",
+            "segmentAnalyticsEndpoint": "e",
+            "fetchedConfigID": "\(id)",
+            "paddleSupportedCountries": ["US", "DE", "FR"]
+        }
+        """.data(using: .utf8)!
+        let decodedWith = try JSONDecoder().decode(HeliumFetchedConfig.self, from: jsonWithCountries)
+        XCTAssertEqual(decodedWith.paddleSupportedCountries, ["US", "DE", "FR"])
+
+        let jsonWithoutCountries = """
+        {
+            "triggerToPaywalls": {},
+            "segmentBrowserWriteKey": "k",
+            "segmentAnalyticsEndpoint": "e",
+            "fetchedConfigID": "\(id)"
+        }
+        """.data(using: .utf8)!
+        let decodedWithout = try JSONDecoder().decode(HeliumFetchedConfig.self, from: jsonWithoutCountries)
+        XCTAssertNil(decodedWithout.paddleSupportedCountries)
+    }
+
     func testAwaitOutcome_previewRunAllowsNonUSCountry() async throws {
         setPreviewPurchaseMode(.simulated)
         let nonUSBody = try bffBody(
@@ -878,7 +1001,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                 XCTAssertNil(blocked.countryCode)
                 XCTAssertEqual(
                     blocked.localizedDescription,
-                    "Paddle prefetch blocked for non-US buyer (country unavailable)"
+                    "Paddle prefetch blocked for unsupported buyer country (country unavailable)"
                 )
             }
         }
