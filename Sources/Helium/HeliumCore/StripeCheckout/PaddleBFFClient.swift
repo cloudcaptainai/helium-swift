@@ -42,17 +42,10 @@ final class PaddleBFFClient {
     func createTransactionCheckout(
         transactionId: String,
         paddleClientToken: String,
-        iosBundleId: String?,
-        locale: String? = nil
+        iosBundleId: String?
     ) async throws -> PaddleTransactionCheckoutResult {
         let baseURL = paddleCheckoutBaseURL(for: paddleClientToken)
         let sourcePage = paddleSourcePage(for: paddleClientToken, iosBundleId: iosBundleId)
-        let resolvedLocale: String
-        if let locale {
-            resolvedLocale = Self.normalizedPaddleLocale(from: [locale])
-        } else {
-            resolvedLocale = Self.normalizedPaddleLocale()
-        }
 
         guard let url = URL(string: baseURL + "/transaction-checkout") else {
             throw PaddleBFFError.requestFailed(statusCode: 0, rawBody: "Failed to construct URL from \(baseURL)")
@@ -67,7 +60,7 @@ final class PaddleBFFClient {
             "data": [
                 "settings": [
                     "theme": "light",
-                    "locale": resolvedLocale,
+                    "locale": "en",
                     "display_mode": "inline",
                     "variant": "express",
                     "source_page": sourcePage,
@@ -93,53 +86,6 @@ final class PaddleBFFClient {
             transactionId: envelope.data.transactionId,
             sandbox: Self.isSandboxClientToken(paddleClientToken)
         )
-    }
-
-    // MARK: - Locale normalization
-
-    private static let supportedSimpleLocales: Set<String> = [
-        "ar", "da", "nl", "en", "fr", "de", "it", "ja", "ko",
-        "pl", "ru", "es", "sv", "tr",
-    ]
-
-    /// Maps an ordered list of BCP-47 language tags to Paddle Checkout's
-    /// documented `locale` enum, defaulting to `"en"` when none match.
-    static func normalizedPaddleLocale(
-        from preferredLanguages: [String] = Locale.preferredLanguages
-    ) -> String {
-        for language in preferredLanguages {
-            if let mapped = normalizedPaddleLocale(for: language) {
-                return mapped
-            }
-        }
-        return "en"
-    }
-
-    static func normalizedPaddleLocale(for identifier: String) -> String? {
-        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let subtags = trimmed
-            .replacingOccurrences(of: "_", with: "-")
-            .split(separator: "-")
-            .map { $0.lowercased() }
-        guard let lang = subtags.first, !lang.isEmpty else { return nil }
-
-        switch lang {
-        case "zh":
-            let remainder = subtags.dropFirst()
-            if remainder.contains("hans") { return "zh-Hans" }
-            if remainder.contains("hant") { return "zh-TW" }
-            let traditionalRegions: Set<String> = ["tw", "hk", "mo"]
-            return remainder.contains(where: { traditionalRegions.contains($0) })
-                ? "zh-TW"
-                : "zh-Hans"
-        case "pt":
-            return subtags.dropFirst().contains("br") ? "pt-BR" : "pt"
-        case "nb", "nn", "no":
-            return "no"
-        default:
-            return supportedSimpleLocales.contains(lang) ? lang : nil
-        }
     }
 
     // MARK: - URL/source-page helpers

@@ -117,8 +117,7 @@ final class PaddleCheckoutPrefetchCoordinator {
         paddleClientToken: String,
         iosBundleId: String?,
         surface: PaddlePrefetchSurface = .primary,
-        paywallTraits: HeliumUserTraits? = nil,
-        paddleLocale: String = PaddleBFFClient.normalizedPaddleLocale()
+        paywallTraits: HeliumUserTraits? = nil
     ) {
         let sessionId = paywallSession.sessionId
         let scope = paywallSession.observabilityScope
@@ -151,7 +150,6 @@ final class PaddleCheckoutPrefetchCoordinator {
                     customPaywallTraitsJSON: traitsData,
                     paddleClientToken: paddleClientToken,
                     iosBundleId: iosBundleId,
-                    paddleLocale: paddleLocale,
                     isPreviewRun: isPreviewRun,
                     isSimulatedPreviewRun: isSimulatedPreviewRun,
                     banditClient: bandit,
@@ -547,7 +545,6 @@ final class PaddleCheckoutPrefetchCoordinator {
         customPaywallTraitsJSON: Data?,
         paddleClientToken: String,
         iosBundleId: String?,
-        paddleLocale: String,
         isPreviewRun: Bool,
         isSimulatedPreviewRun: Bool,
         banditClient: HeliumPaymentAPIClient,
@@ -589,8 +586,7 @@ final class PaddleCheckoutPrefetchCoordinator {
             let paddleResult = try await bffClient.createTransactionCheckout(
                 transactionId: banditResponse.transactionId,
                 paddleClientToken: paddleClientToken,
-                iosBundleId: iosBundleId,
-                locale: paddleLocale
+                iosBundleId: iosBundleId
             )
             let isSandboxCheckout = paddleResult.sandbox
             if !isSimulatedPreviewRun, !isSandboxCheckout, !Self.isEligibleBuyer(in: paddleResult.rawBody, supportedCountries: supportedCountries) {

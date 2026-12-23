@@ -139,68 +139,8 @@ final class PaddleBFFClientTests: XCTestCase {
         XCTAssertEqual(settings["variant"] as? String, "express")
         XCTAssertEqual(settings["display_mode"] as? String, "inline")
         XCTAssertEqual(settings["theme"] as? String, "light")
-        XCTAssertEqual(settings["locale"] as? String, PaddleBFFClient.normalizedPaddleLocale())
+        XCTAssertEqual(settings["locale"] as? String, "en")
         XCTAssertNotNil(settings["source_page"])
-    }
-
-    func testCreateTransactionCheckout_forwardsNormalizedLocaleSetting() async throws {
-        MockURLProtocol.requestHandler = okResponseHandler()
-
-        _ = try await client.createTransactionCheckout(
-            transactionId: "txn_fr",
-            paddleClientToken: "test_xyz",
-            iosBundleId: nil,
-            locale: "fr-FR"
-        )
-        _ = try await client.createTransactionCheckout(
-            transactionId: "txn_pt_br",
-            paddleClientToken: "test_xyz",
-            iosBundleId: nil,
-            locale: "pt_BR"
-        )
-        _ = try await client.createTransactionCheckout(
-            transactionId: "txn_unsupported",
-            paddleClientToken: "test_xyz",
-            iosBundleId: nil,
-            locale: "fi-FI"
-        )
-
-        XCTAssertEqual(MockURLProtocol.capturedRequests.count, 3)
-        let locales = try MockURLProtocol.capturedRequests.map { request -> String in
-            let bodyDict = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
-            let data = try XCTUnwrap(bodyDict["data"] as? [String: Any])
-            let settings = try XCTUnwrap(data["settings"] as? [String: Any])
-            return try XCTUnwrap(settings["locale"] as? String)
-        }
-        XCTAssertEqual(locales, ["fr", "pt-BR", "en"])
-    }
-
-    func testNormalizedPaddleLocale_mapsDocumentedPaddleCheckoutLocales() {
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["fr-FR"]), "fr")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["de-DE"]), "de")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["es-ES"]), "es")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["it-IT"]), "it")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["nl-NL"]), "nl")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["pl-PL"]), "pl")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["da-DK"]), "da")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["sv-SE"]), "sv")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["nb-NO"]), "no")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["nn-NO"]), "no")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["pt-BR"]), "pt-BR")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["pt-PT"]), "pt")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hans-CN"]), "zh-Hans")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hans-HK"]), "zh-Hans")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hant-CN"]), "zh-TW")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-Hant-TW"]), "zh-TW")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["zh-HK"]), "zh-TW")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["ar-SA"]), "ar")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["ja-JP"]), "ja")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["ko-KR"]), "ko")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["ru-RU"]), "ru")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["tr-TR"]), "tr")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["fi-FI", "sv-SE"]), "sv")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: ["fi-FI"]), "en")
-        XCTAssertEqual(PaddleBFFClient.normalizedPaddleLocale(from: []), "en")
     }
 
     func testCreateTransactionCheckout_sourcePageDerivesFromTokenEnvironment_appendsBundleIdWhenProvided() async throws {

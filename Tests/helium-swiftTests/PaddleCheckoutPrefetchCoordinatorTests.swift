@@ -1716,31 +1716,6 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                        "Apple Pay entry should be trimmed to {type, stripe_options} only")
     }
 
-    func testPrefetch_forwardsPaddleLocaleToBFF() async throws {
-        MockURLProtocol.requestHandler = bothSucceedHandler()
-
-        coordinator.prefetch(
-            paywallSession: testSession,
-            priceIds: ["pri_locale"],
-            paddleClientToken: "test_xyz",
-            iosBundleId: nil,
-            paddleLocale: "de"
-        )
-        let outcome = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_locale")
-        guard case .ready = outcome else {
-            XCTFail("Expected .ready; got \(outcome)")
-            return
-        }
-
-        let bffRequest = try XCTUnwrap(MockURLProtocol.capturedRequests.first {
-            ($0.url?.absoluteString ?? "").contains("/transaction-checkout")
-        })
-        let bodyDict = try XCTUnwrap(JSONSerialization.jsonObject(with: bffRequest.httpBody ?? Data()) as? [String: Any])
-        let data = try XCTUnwrap(bodyDict["data"] as? [String: Any])
-        let settings = try XCTUnwrap(data["settings"] as? [String: Any])
-        XCTAssertEqual(settings["locale"] as? String, "de")
-    }
-
     // MARK: - Already-entitled encoding for non-tapped products
 
     func testEncodeAlreadyEntitledToCtx_returnsMapKeyedByPriceId() throws {
