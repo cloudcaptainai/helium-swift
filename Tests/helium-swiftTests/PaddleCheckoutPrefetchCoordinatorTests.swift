@@ -783,7 +783,9 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             XCTAssertEqual((error as? PaddleNonUSBuyerBlocked)?.countryCode, countryCode)
         }
 
-        HeliumFetchedConfigManager.shared.setPaddleSupportedCountriesForTesting([])
+        var emptyConfig = makeTestConfig(triggers: [:])
+        emptyConfig.paddleSupportedCountries = []
+        injectConfig(emptyConfig)
         let deBody = try bffBody(checkoutId: "che_de_empty", transactionId: "txn_country", countryCode: "DE")
         let deOutcome = await prefetchOutcome(body: deBody, priceId: "pri_de_empty")
         guard case .failed(let deError) = deOutcome else {
@@ -801,9 +803,9 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
     }
 
     func testAwaitOutcome_allowsServerSentSupportedCountriesAndBlocksOthers() async throws {
-        HeliumFetchedConfigManager.shared.setPaddleSupportedCountriesForTesting([
-            "us", " de ", "FR", "NO", "  ", "INVALID",
-        ])
+        var config = makeTestConfig(triggers: [:])
+        config.paddleSupportedCountries = ["us", " de ", "FR", "NO", "  ", "INVALID"]
+        injectConfig(config)
 
         for (priceId, countryCode, shouldPass) in [
             ("pri_us_on", "US", true),
@@ -848,12 +850,16 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
     }
 
     func testNormalizedPaddleSupportedCountries_andOnLaunchDecoding() throws {
-        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(nil), ["US"])
-        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries([]), ["US"])
-        XCTAssertEqual(HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(["", "  ", "USA", "12"]), ["US"])
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(nil), ["US"])
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries([]), ["US"])
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(["", "  ", "USA", "12"]), ["US"])
         XCTAssertEqual(
-            HeliumFetchedConfigManager.normalizedPaddleSupportedCountries(["us", " de ", "fr", "bad"]),
+            PaddleCheckoutPrefetchCoordinator.normalizedSupportedCountries(["us", " de ", "fr", "bad"]),
             ["US", "DE", "FR"]
+        )
+        XCTAssertEqual(
+            WebCheckoutError.nonUSBuyerBlocked(countryCode: "GB").localizedDescription,
+            "Paddle checkout is not available in this country (detected IP country GB)."
         )
 
         let id = UUID().uuidString
@@ -995,7 +1001,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
                 XCTAssertNil(blocked.countryCode)
                 XCTAssertEqual(
                     blocked.localizedDescription,
-                    "Paddle prefetch blocked for non-US buyer (country unavailable)"
+                    "Paddle prefetch blocked for unsupported buyer country (country unavailable)"
                 )
             }
         }
