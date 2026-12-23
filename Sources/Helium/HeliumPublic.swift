@@ -74,6 +74,9 @@ public class Helium {
         )
         
         Helium.lastApiKeyUsed = apiKey
+        Task { @MainActor in
+            ExternalPurchaseTokenRegistrar.shared.start()
+        }
         let fetchController = HeliumController(
             apiKey: apiKey
         )
@@ -416,7 +419,6 @@ public class Helium {
             }
             
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
-            ExternalPurchaseLinkManager.shared.clearCachedTokens()
             
             if clearHeliumEventListeners {
                 HeliumEventListeners.shared.removeAllListeners()

@@ -248,7 +248,7 @@ public class ExternalWebCheckoutManager: NSObject {
             HeliumPreviewConfigurationStore.shared.configuration.purchaseMode == .simulated
         let effectiveBrowserStyle: WebCheckoutBrowserStyle
         let resolvedStoreCountryCode: String?
-        let externalPurchaseTokens: ExternalPurchaseTokens?
+        let appleExternalPurchaseIds: [String: String]
         if provider.kind == .paddle {
             let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
             do {
@@ -280,7 +280,7 @@ public class ExternalWebCheckoutManager: NSObject {
             case .notRequired(let storeCountryCode, let storefrontUnknown):
                 effectiveBrowserStyle = configuredBrowserStyle
                 resolvedStoreCountryCode = storeCountryCode
-                externalPurchaseTokens = nil
+                appleExternalPurchaseIds = [:]
                 if storefrontUnknown {
                     HeliumObservabilityManager.shared.track(
                         ExternalPurchaseNoticeResolved(
@@ -334,7 +334,23 @@ public class ExternalWebCheckoutManager: NSObject {
             case .continued(let storeCountryCode, let tokens, let tokenFetchTimedOut, let storefrontUnknown):
                 effectiveBrowserStyle = .externalBrowser
                 resolvedStoreCountryCode = storeCountryCode
-                externalPurchaseTokens = tokens.isEmpty ? nil : tokens
+                let decodedTokens = tokens.decoded
+                appleExternalPurchaseIds = Dictionary(uniqueKeysWithValues: decodedTokens.map {
+                    ($0.type.ctxKey, $0.claims.externalPurchaseId)
+                })
+                if !decodedTokens.isEmpty,
+                   let bundleId = Bundle.main.bundleIdentifier,
+                   let apiKey = Helium.lastApiKeyUsed {
+                    ExternalPurchaseTokenRegistrar.shared.register(
+                        decodedTokens,
+                        bundleId: bundleId,
+                        environment: AppReceiptsHelper.shared.environment == .production ? "production" : "sandbox",
+                        userId: HeliumIdentityManager.shared.getResolvedUserId(),
+                        persistentId: HeliumIdentityManager.shared.getHeliumPersistentId(),
+                        paywallSessionId: paywallSession.sessionId,
+                        apiKey: apiKey
+                    )
+                }
                 HeliumObservabilityManager.shared.track(
                     ExternalPurchaseNoticeResolved(
                         provider: provider.providerSlug,
@@ -362,7 +378,7 @@ public class ExternalWebCheckoutManager: NSObject {
         } else {
             effectiveBrowserStyle = configuredBrowserStyle
             resolvedStoreCountryCode = await externalPurchaseLinkManager.resolveLiveStoreCountryCode()
-            externalPurchaseTokens = nil
+            appleExternalPurchaseIds = [:]
         }
 
         let analyticsData = try JSONEncoder().encode(loggedEvent)
@@ -383,7 +399,7 @@ public class ExternalWebCheckoutManager: NSObject {
             webSecondTryConfig: secondTry.map { $0.context },
             analytics: analytics,
             storeCountryCode: resolvedStoreCountryCode ?? AppStoreCountryHelper.shared.getStoreCountryCode(),
-            externalPurchaseTokens: externalPurchaseTokens
+            appleExternalPurchaseIds: appleExternalPurchaseIds
         )
 
         return try await openEnrichedCheckoutURL(
@@ -607,7 +623,7 @@ public class ExternalWebCheckoutManager: NSObject {
         analytics: [String: Any]? = nil,
         preferredLanguages: [String] = Locale.preferredLanguages,
         storeCountryCode: String? = AppStoreCountryHelper.shared.getStoreCountryCode(),
-        externalPurchaseTokens: ExternalPurchaseTokens? = nil
+        appleExternalPurchaseIds: [String: String] = [:]
     ) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw WebCheckoutError.invalidBaseURLForComponents
@@ -660,8 +676,8 @@ public class ExternalWebCheckoutManager: NSObject {
            !normalizedCountry.isEmpty {
             ctx["countryCode"] = normalizedCountry
         }
-        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
-            ctx["externalPurchaseTokens"] = tokenDict
+        if !appleExternalPurchaseIds.isEmpty {
+            ctx["appleExternalPurchaseIds"] = appleExternalPurchaseIds
         }
 
         // Emit the exact traits the in-app paywall injected (frozen at display time), so a
