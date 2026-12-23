@@ -347,16 +347,24 @@ public class HeliumFetchedConfigManager {
         existingBundleIds: [String],
         externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
     ) -> [String: Any] {
-        var params: [String: Any] = [
+        let params: [String: Any] = [
             "apiKey": apiKey,
             "userId": userId,
             "userContext": userContextPayload,
             "existingBundleIds": existingBundleIds
         ]
+        return applyingExternalPurchaseTokens(to: params, externalPurchaseTokens: externalPurchaseTokens)
+    }
+
+    static func applyingExternalPurchaseTokens(
+        to params: [String: Any],
+        externalPurchaseTokens: ExternalPurchaseTokens? = ExternalPurchaseLinkManager.shared.latestTokens()
+    ) -> [String: Any] {
+        var updated = params
         if let tokenDict = externalPurchaseTokens?.ctxDictionary {
-            params["externalPurchaseTokens"] = tokenDict
+            updated["externalPurchaseTokens"] = tokenDict
         }
-        return params
+        return updated
     }
 
     @discardableResult
@@ -387,7 +395,8 @@ public class HeliumFetchedConfigManager {
         do {
             // Increase timeout if on last attempt
             let timeoutInterval: TimeInterval? = attemptCounter == maxAttempts ? 30 : nil
-            let response = try await fetchEndpoint(endpoint: endpoint, params: params, timeoutInterval: timeoutInterval)
+            let requestParams = Self.applyingExternalPurchaseTokens(to: params)
+            let response = try await fetchEndpoint(endpoint: endpoint, params: requestParams, timeoutInterval: timeoutInterval)
             
             // Ensure we have data
             guard let newConfig = response.0, let newConfigJSON = response.1 else {
