@@ -278,10 +278,12 @@ public class ExternalWebCheckoutManager: NSObject {
             }
         }
         let effectiveBrowserStyle: WebCheckoutBrowserStyle
+        let authorizedStoreCountryCode: String?
         let externalPurchaseTokens: ExternalPurchaseTokens?
         switch externalPurchaseAuth {
         case .notRequired:
             effectiveBrowserStyle = configuredBrowserStyle
+            authorizedStoreCountryCode = nil
             externalPurchaseTokens = nil
         case .cancelled(let storeCountryCode):
             let noticeStyle = ExternalPurchaseLinkNoticeStyle(
@@ -336,6 +338,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 storeCountryCode: storeCountryCode,
                 isPreviewRun: isPreviewRun
             )
+            authorizedStoreCountryCode = storeCountryCode
             let noticeStyle = ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveBrowserStyle)
             externalPurchaseTokens = tokens.isEmpty ? nil : tokens
             HeliumObservabilityManager.shared.track(
@@ -370,6 +373,7 @@ public class ExternalWebCheckoutManager: NSObject {
             paywallTraits: paywallTraits,
             webSecondTryConfig: secondTry.map { $0.context },
             analytics: analytics,
+            storeCountryCode: authorizedStoreCountryCode ?? AppStoreCountryHelper.shared.getStoreCountryCode(),
             externalPurchaseTokens: externalPurchaseTokens
         )
 
