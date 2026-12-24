@@ -1147,6 +1147,203 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         XCTAssertNotNil(bootstraps["pri_tapped"])
     }
 
+    func testStartCheckoutFlowBlocksKickoutAndPreservesBanditFailureMessage() async throws {
+        let productKey = "pro_eu:pri_eu_tax"
+        let session = checkoutFlowSession(productKeys: [productKey])
+        URLProtocol.registerClass(MockURLProtocol.self)
+        MockURLProtocol.reset()
+        Helium.lastApiKeyUsed = "test_api_key_for_checkout_flow"
+        Helium.config.enableExternalWebCheckout(
+            redirectURL: "myapp://checkout/return",
+            paymentProcessors: .all
+        )
+        defer { cleanupSharedCheckoutFlow(session: session) }
+
+        let banditRejectionBody = """
+        {
+          "error": {
+            "type": "request_error",
+            "code": "paddle_eu_tax_not_inclusive",
+            "detail": "Paddle App-to-Web checkout in the EU requires VAT-inclusive pricing."
+          },
+          "meta": {
+            "requestId": "req_eu_tax_1"
+          }
+        }
+        """
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.path.hasSuffix("paddle/create-transaction-for-paywall") == true {
+                let response = HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: 422,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (response, banditRejectionBody.data(using: .utf8)!)
+            }
+            throw NSError(domain: "test", code: 0, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected request after Bandit rejection: \(request.url?.absoluteString ?? "")",
+            ])
+        }
+
+        PaddleCheckoutPrefetchCoordinator.shared.prefetch(
+            paywallSession: session,
+            priceIds: ["pri_eu_tax"],
+            paddleClientToken: "live_xyz",
+            iosBundleId: nil
+        )
+        let manager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: EmptyPaddleEntitlementsSource()
+        )
+
+        do {
+            _ = try await manager.startCheckoutFlow(
+                for: productKey,
+                triggerName: session.trigger,
+                paywallSession: session
+            )
+            XCTFail("Bandit create-transaction rejection must block checkout")
+        } catch {
+            guard let checkoutError = error as? WebCheckoutError else {
+                XCTFail("Expected WebCheckoutError; got \(error)")
+                return
+            }
+            guard case .paddlePrefetchNotReady(let priceIds, let failureReason) = checkoutError else {
+                XCTFail("Expected paddlePrefetchNotReady, not \(checkoutError)")
+                return
+            }
+            XCTAssertEqual(priceIds, ["pri_eu_tax"])
+            let reason = try XCTUnwrap(failureReason)
+            XCTAssertTrue(reason.contains("paddle_eu_tax_not_inclusive"))
+            XCTAssertTrue(reason.contains("VAT-inclusive pricing"))
+            XCTAssertTrue(reason.contains("req_eu_tax_1"))
+
+            let failedEvent = PurchaseFailedEvent(
+                productId: productKey,
+                offerIdentifier: nil,
+                triggerName: session.trigger,
+                paywallName: "test_paywall",
+                error: checkoutError,
+                paymentProcessor: .paddle,
+                secondTry: false
+            )
+            let payload = HeliumAnalyticsMapper.mapToAnalyticsPayload(failedEvent)
+            XCTAssertEqual(payload["type"] as? String, "subscriptionFailed")
+            XCTAssertEqual(payload["paymentProcessor"] as? String, "paddle")
+            let errorDescription = try XCTUnwrap(payload["errorDescription"] as? String)
+            XCTAssertTrue(errorDescription.contains("paddle_eu_tax_not_inclusive"))
+            XCTAssertTrue(errorDescription.contains("VAT-inclusive pricing"))
+            XCTAssertTrue(errorDescription.contains("req_eu_tax_1"))
+        }
+
+        let bffCalls = MockURLProtocol.capturedRequests.filter {
+            ($0.url?.absoluteString ?? "").contains("/transaction-checkout")
+        }
+        XCTAssertTrue(bffCalls.isEmpty, "Paddle BFF must not be called when Bandit rejects create-transaction")
+    }
+
+    func testStartCheckoutFlowBlocksWhenTappedPriceOutsideOfferedProductsFails() async throws {
+        HeliumFetchedConfigManager.shared.setFeatureFlagsForTesting(JSON(["a2wAlreadyOwnedAllWebProducts": true]))
+        HeliumFetchedConfigManager.shared.setPreviewServerProducts(
+            stripeProducts: nil,
+            paddleProducts: nil,
+            paddleClientToken: "live_xyz"
+        )
+        let session = checkoutFlowSession(productKeys: [])
+        URLProtocol.registerClass(MockURLProtocol.self)
+        MockURLProtocol.reset()
+        Helium.lastApiKeyUsed = "test_api_key_for_checkout_flow"
+        Helium.config.enableExternalWebCheckout(
+            redirectURL: "myapp://checkout/return",
+            paymentProcessors: .all
+        )
+        defer { cleanupSharedCheckoutFlow(session: session) }
+
+        let banditRejectionBody = """
+        {
+          "error": {
+            "type": "request_error",
+            "code": "paddle_eu_tax_not_inclusive",
+            "detail": "Price is tax-exclusive for EU checkout."
+          },
+          "meta": {
+            "requestId": "req_eu_tax_2"
+          }
+        }
+        """
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.path.hasSuffix("paddle/create-transaction-for-paywall") == true {
+                let response = HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: 422,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (response, banditRejectionBody.data(using: .utf8)!)
+            }
+            throw NSError(domain: "test", code: 0)
+        }
+
+        let manager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: EmptyPaddleEntitlementsSource()
+        )
+
+        do {
+            _ = try await manager.startCheckoutFlow(
+                for: "pro_tapped:pri_tapped_eu",
+                triggerName: session.trigger,
+                paywallSession: session
+            )
+            XCTFail("A failed tapped-price prefetch must block checkout even when webProductsOfferedPaddle is empty")
+        } catch {
+            guard let checkoutError = error as? WebCheckoutError,
+                  case .paddlePrefetchNotReady(let priceIds, let failureReason) = checkoutError else {
+                XCTFail("Expected paddlePrefetchNotReady; got \(error)")
+                return
+            }
+            XCTAssertEqual(priceIds, ["pri_tapped_eu"])
+            XCTAssertTrue(failureReason?.contains("paddle_eu_tax_not_inclusive") == true)
+        }
+    }
+
+    func testNotReadyPriceIdsIgnoresAwaitTimeoutForNonOfferedTappedPrice() {
+        let timeoutOutcome: PaddlePrefetchOutcome = .failed(
+            error: PaddlePrefetchAwaitTimeout(priceId: "pri_tapped", timeout: 3.0)
+        )
+        let nonOfferedTimeout = ExternalWebCheckoutManager.notReadyPriceIds(
+            allPriceIds: [],
+            tappedPriceId: "pri_tapped",
+            outcomes: ["pri_tapped": timeoutOutcome]
+        )
+        XCTAssertTrue(nonOfferedTimeout.isEmpty)
+
+        let serverRejection: PaddlePrefetchOutcome = .failed(
+            error: HeliumPaymentAPIError.serverError(statusCode: 422, message: "paddle_eu_tax_not_inclusive")
+        )
+        let nonOfferedRejection = ExternalWebCheckoutManager.notReadyPriceIds(
+            allPriceIds: [],
+            tappedPriceId: "pri_tapped",
+            outcomes: ["pri_tapped": serverRejection]
+        )
+        XCTAssertEqual(nonOfferedRejection, ["pri_tapped"])
+    }
+
+    func testPrefetchFailureReasonTruncatesOversizedRawBody() throws {
+        let oversizedBody = String(repeating: "<html>502 Bad Gateway</html>", count: 80)
+        let error = HeliumPaymentAPIError.serverError(statusCode: 502, message: oversizedBody)
+        let reason = try XCTUnwrap(ExternalWebCheckoutManager.prefetchFailureReason(
+            in: ["pri_big": .failed(error: error)],
+            tappedPriceId: "pri_big",
+            notReadyPriceIds: ["pri_big"]
+        ))
+        XCTAssertEqual(reason, truncatedForObservability(error.errorDescription))
+        XCTAssertTrue(reason.hasPrefix("Helium Payment API error (502):"))
+        XCTAssertTrue(reason.hasSuffix("…(truncated)"))
+        XCTAssertLessThan(reason.count, oversizedBody.count)
+    }
+
     // MARK: - alreadyEntitled
 
     func testAwaitOutcome_returnsAlreadyEntitled_whenBanditReturns409Duplicate_andSkipsBFFCall() async throws {
