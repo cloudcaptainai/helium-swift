@@ -169,20 +169,11 @@ public class ExternalWebCheckoutManager: NSObject {
         var paddleAlreadyEntitledDict: [String: Any]? = nil
         if provider.kind == .paddle,
            let tappedPriceId = PaddleCheckoutPrefetchCoordinator.extractPriceId(from: productKey) {
-            let offeredPaddleKeys = paywallSession.paywallInfoWithBackups?.webProductsOfferedPaddle ?? []
             let allPriceIds = PaddleCheckoutPrefetchCoordinator.extractPriceIds(
-                from: offeredPaddleKeys
+                from: paywallSession.paywallInfoWithBackups?.webProductsOfferedPaddle ?? []
             )
             let priceIdsToAwait = Array(Set(allPriceIds + [tappedPriceId]))
 
-            let keysToRetry = offeredPaddleKeys.contains(productKey)
-                ? offeredPaddleKeys
-                : offeredPaddleKeys + [productKey]
-            PaddleCheckoutPrefetchCoordinator.shared.retryFailedPrefetches(
-                paywallSession: paywallSession,
-                compositeKeys: keysToRetry,
-                paywallTraits: paywallTraits
-            )
             if a2wEnabled {
                 PaddleCheckoutPrefetchCoordinator.shared.prefetch(
                     paywallSession: paywallSession,

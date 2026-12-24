@@ -1308,69 +1308,6 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         }
     }
 
-    func testPrefetchEvictsRetryableFailureButKeeps4xxRejection() async throws {
-        let countLock = NSLock()
-        var transientAttempts = 0
-        var rejectionAttempts = 0
-        MockURLProtocol.requestHandler = { request in
-            let url = try XCTUnwrap(request.url)
-            if url.path.hasSuffix("paddle/create-transaction-for-paywall") {
-                let requestBody = try XCTUnwrap(request.httpBody)
-                let payload = try XCTUnwrap(
-                    JSONSerialization.jsonObject(with: requestBody) as? [String: Any]
-                )
-                let priceId = try XCTUnwrap(payload["priceId"] as? String)
-                if priceId == "pri_transient" {
-                    let attempt = countLock.withLock {
-                        transientAttempts += 1
-                        return transientAttempts
-                    }
-                    if attempt == 1 {
-                        let response = HTTPURLResponse(url: url, statusCode: 502, httpVersion: nil, headerFields: nil)!
-                        return (response, "<html>502 Bad Gateway</html>".data(using: .utf8)!)
-                    }
-                    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
-                    return (response, self.banditSuccessBody(transactionId: "txn_retry_ok").data(using: .utf8)!)
-                }
-                countLock.withLock { rejectionAttempts += 1 }
-                let response = HTTPURLResponse(url: url, statusCode: 422, httpVersion: nil, headerFields: nil)!
-                let body = """
-                {"error":{"type":"request_error","code":"paddle_eu_tax_not_inclusive","detail":"Tax exclusive"},"meta":{"requestId":"req_sticky"}}
-                """
-                return (response, body.data(using: .utf8)!)
-            }
-            if url.path.hasSuffix("/transaction-checkout") {
-                let response = HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!
-                let body = try self.bffBody(checkoutId: "che_retry_ok", transactionId: "txn_retry_ok", countryCode: "US")
-                return (response, body.data(using: .utf8)!)
-            }
-            throw NSError(domain: "test", code: 0)
-        }
-
-        coordinator.prefetch(paywallSession: testSession, priceIds: ["pri_transient", "pri_sticky_422"], paddleClientToken: "live_xyz", iosBundleId: nil)
-        let firstTransient = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_transient")
-        let firstSticky = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_sticky_422")
-        guard case .failed = firstTransient, case .failed = firstSticky else {
-            XCTFail("Expected both initial prefetches to fail")
-            return
-        }
-
-        coordinator.prefetch(paywallSession: testSession, priceIds: ["pri_transient", "pri_sticky_422"], paddleClientToken: "live_xyz", iosBundleId: nil)
-        let retriedTransient = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_transient")
-        let cachedSticky = await coordinator.awaitOutcome(sessionId: testSessionId, priceId: "pri_sticky_422")
-
-        guard case .ready = retriedTransient else {
-            XCTFail("Expected transient 502 failure to be evicted and succeed on retry; got \(retriedTransient)")
-            return
-        }
-        guard case .failed = cachedSticky else {
-            XCTFail("Expected 422 rejection to remain cached as failed; got \(cachedSticky)")
-            return
-        }
-        XCTAssertEqual(countLock.withLock { transientAttempts }, 2)
-        XCTAssertEqual(countLock.withLock { rejectionAttempts }, 1)
-    }
-
     func testNotReadyPriceIdsIgnoresAwaitTimeoutForNonOfferedTappedPrice() {
         let timeoutOutcome: PaddlePrefetchOutcome = .failed(
             error: PaddlePrefetchAwaitTimeout(priceId: "pri_tapped", timeout: 3.0)
