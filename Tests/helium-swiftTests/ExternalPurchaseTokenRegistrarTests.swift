@@ -183,6 +183,12 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     @MainActor
     func testRegistrationRetainsServerAndRateLimitFailuresAcrossInstances() async throws {
         try await withRegistrar { registrar, makeRegistrar in
+            var events: [ExternalPurchaseTokenRegistrationCompleted] = []
+            HeliumObservabilityManager.shared.unitTestTrackObserver = {
+                if let event = $0 as? ExternalPurchaseTokenRegistrationCompleted { events.append(event) }
+            }
+            defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
             let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: nil, services: makeToken()).decoded.first)
             stubStatus(503)
             let transactionIds = ["txn_primary", "txn_second_try"]
@@ -209,6 +215,13 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             XCTAssertEqual(first["paddleTransactionIds"] as? [String], transactionIds)
             XCTAssertTrue(bodies.dropFirst().allSatisfy { $0.isEqual(first) })
             XCTAssertNil(makeRegistrar().retryPendingRegistrations())
+            XCTAssertEqual(events.map(\.name), Array(repeating: "external_purchase_token_registration_completed", count: 3))
+            XCTAssertEqual(events.map { $0.tags.map(\.rawValue).sorted() }, Array(repeating: ["web_checkout"], count: 3))
+            XCTAssertEqual(events.map { $0.properties as NSDictionary }, [
+                ["tokenType": "SERVICES", "outcome": "queued_retry", "httpStatus": 503, "isRetry": false, "transactionIdCount": 2],
+                ["tokenType": "SERVICES", "outcome": "queued_retry", "httpStatus": 429, "isRetry": true, "transactionIdCount": 2],
+                ["tokenType": "SERVICES", "outcome": "succeeded", "httpStatus": 200, "isRetry": true, "transactionIdCount": 2],
+            ] as [NSDictionary])
         }
     }
 
@@ -231,12 +244,19 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     @MainActor
     func testRegistrationDropsRejectedRequestsAndSkipsEmptyAttempts() async throws {
         try await withRegistrar { registrar, makeRegistrar in
+            var events: [ExternalPurchaseTokenRegistrationCompleted] = []
+            HeliumObservabilityManager.shared.unitTestTrackObserver = {
+                if let event = $0 as? ExternalPurchaseTokenRegistrationCompleted { events.append(event) }
+            }
+            defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
             stubStatus(422)
             XCTAssertTrue(registrar.register(
                 [], bundleId: "com.example.app", environment: "sandbox", userId: "user",
                 persistentId: "persistent", paywallSessionId: nil, apiKey: "test_sdk_api_key"
             ).isEmpty)
             XCTAssertTrue(MockURLProtocol.capturedRequests.isEmpty)
+            XCTAssertTrue(events.isEmpty)
 
             let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
             let task = try XCTUnwrap(register(token, with: registrar).first)
@@ -249,6 +269,30 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             await badRequest.value
             XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
             XCTAssertNil(makeRegistrar().retryPendingRegistrations())
+            XCTAssertEqual(events.map { $0.properties as NSDictionary }, [
+                ["tokenType": "ACQUISITION", "outcome": "dropped", "httpStatus": 422, "isRetry": false, "transactionIdCount": 0],
+                ["tokenType": "ACQUISITION", "outcome": "dropped", "httpStatus": 400, "isRetry": false, "transactionIdCount": 0],
+            ] as [NSDictionary])
+        }
+    }
+
+    @MainActor
+    func testRegistrationTransportFailureOmitsHTTPStatus() async throws {
+        try await withRegistrar { registrar, _ in
+            var events: [ExternalPurchaseTokenRegistrationCompleted] = []
+            HeliumObservabilityManager.shared.unitTestTrackObserver = {
+                if let event = $0 as? ExternalPurchaseTokenRegistrationCompleted { events.append(event) }
+            }
+            defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+            MockURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            let task = try XCTUnwrap(register(token, with: registrar).first)
+            await task.value
+
+            XCTAssertEqual(events.map { $0.properties as NSDictionary }, [
+                ["tokenType": "ACQUISITION", "outcome": "queued_retry", "isRetry": false, "transactionIdCount": 0],
+            ] as [NSDictionary])
         }
     }
 

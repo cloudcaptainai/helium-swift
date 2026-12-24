@@ -20,15 +20,16 @@ public class HeliumPaymentAPIClient {
     // MARK: - Networking
 
     public func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
-        let data = try await postData(path, body: body, baseURL: heliumBaseURL)
+        let (data, _) = try await postData(path, body: body, baseURL: heliumBaseURL)
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    func post(_ path: String, body: [String: Any], baseURL: String) async throws {
-        _ = try await postData(path, body: body, baseURL: baseURL)
+    func post(_ path: String, body: [String: Any], baseURL: String) async throws -> Int {
+        let (_, statusCode) = try await postData(path, body: body, baseURL: baseURL)
+        return statusCode
     }
 
-    private func postData(_ path: String, body: [String: Any], baseURL: String) async throws -> Data {
+    private func postData(_ path: String, body: [String: Any], baseURL: String) async throws -> (Data, Int) {
         let request = try makePostRequest(path: path, body: body, baseURL: baseURL)
         let (data, response) = try await urlSession.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -37,7 +38,7 @@ public class HeliumPaymentAPIClient {
             throw genericServerError(statusCode: statusCode, body: data)
         }
 
-        return data
+        return (data, statusCode)
     }
 
     // MARK: - Request / response shared helpers

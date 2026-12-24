@@ -94,7 +94,7 @@ final class ExternalPurchaseTokenRegistrar {
         let transactionIds = (paddleTransactionIds ?? [])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
-        var updatedKeys: [String] = []
+        var uploads: [(key: String, isRetry: Bool)] = []
         for token in tokens {
             let registration = Registration(
                 scope: scope,
@@ -118,18 +118,19 @@ final class ExternalPurchaseTokenRegistrar {
                 if inFlight.contains(registration.key) {
                     retryRequested.insert(registration.key)
                 }
+                uploads.append((registration.key, true))
             } else {
                 pending.append(registration)
+                uploads.append((registration.key, false))
             }
-            updatedKeys.append(registration.key)
         }
-        guard !updatedKeys.isEmpty else { return [] }
+        guard !uploads.isEmpty else { return [] }
         if pending.count > Self.maximumPendingCount {
             pending.removeFirst(pending.count - Self.maximumPendingCount)
         }
         persistPending()
-        return updatedKeys.compactMap { key in
-            send(key, apiKey: apiKey, baseURL: baseURL)
+        return uploads.compactMap { upload in
+            send(upload.key, apiKey: apiKey, baseURL: baseURL, isRetry: upload.isRetry)
         }
     }
 
@@ -165,14 +166,14 @@ final class ExternalPurchaseTokenRegistrar {
             }
             for registration in registrations {
                 guard canRetry(apiKey: apiKey, baseURL: baseURL) else { break }
-                await send(registration.key, apiKey: apiKey, baseURL: baseURL)?.value
+                await send(registration.key, apiKey: apiKey, baseURL: baseURL, isRetry: true)?.value
             }
         }
         return retryTask
     }
 
     @discardableResult
-    private func send(_ key: String, apiKey: String, baseURL: String) -> Task<Void, Never>? {
+    private func send(_ key: String, apiKey: String, baseURL: String, isRetry: Bool) -> Task<Void, Never>? {
         guard let registration = pending.first(where: { $0.key == key }), inFlight.insert(key).inserted else {
             return nil
         }
@@ -186,18 +187,34 @@ final class ExternalPurchaseTokenRegistrar {
                 }
             }
             guard !Task.isCancelled else { return }
+            let outcome: ExternalPurchaseTokenRegistrationOutcomeKind
+            let httpStatus: Int?
             do {
                 let registrationToken = self.registrationToken(apiKey: apiKey, baseURL: baseURL)
                 let body = registration.requestBody(apiKey: apiKey, registrationToken: registrationToken)
-                try await self.client.post("apple/external-purchase-tokens", body: body, baseURL: baseURL)
-            } catch HeliumPaymentAPIError.serverError(let statusCode, _)
-                where statusCode == 400 || statusCode == 422 {
-                // A retry cannot fix a rejected registration.
+                httpStatus = try await self.client.post("apple/external-purchase-tokens", body: body, baseURL: baseURL)
+                outcome = .succeeded
+            } catch HeliumPaymentAPIError.serverError(let statusCode, _) {
+                httpStatus = statusCode > 0 ? statusCode : nil
+                outcome = statusCode == 400 || statusCode == 422 ? .dropped : .queuedRetry
             } catch {
-                return
+                httpStatus = nil
+                outcome = .queuedRetry
             }
-            self.pending.removeAll { $0.key == key && $0.paddleTransactionIds == registration.paddleTransactionIds }
-            self.persistPending()
+            if outcome != .queuedRetry {
+                self.pending.removeAll { $0.key == key && $0.paddleTransactionIds == registration.paddleTransactionIds }
+                self.persistPending()
+            }
+            HeliumObservabilityManager.shared.track(
+                ExternalPurchaseTokenRegistrationCompleted(
+                    tokenType: registration.tokenType,
+                    outcome: outcome,
+                    httpStatus: httpStatus,
+                    isRetry: isRetry,
+                    transactionIdCount: registration.paddleTransactionIds?.count ?? 0
+                ),
+                scope: nil
+            )
         }
     }
 
