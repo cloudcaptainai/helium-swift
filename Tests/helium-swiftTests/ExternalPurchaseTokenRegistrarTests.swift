@@ -97,6 +97,58 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testDuplicateRegistrationSendsMergedIdsAfterInFlightSuccess() async throws {
+        try await withRegistrar { registrar, _ in
+            let updated = expectation(description: "Merged registration sent")
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                if body["paddleTransactionIds"] as? [String] == ["txn_first", "txn_second", "txn_third"] {
+                    updated.fulfill()
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: 204, httpVersion: nil, headerFields: nil
+                ))
+                return (response, Data())
+            }
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            let initial = try XCTUnwrap(register(token, with: registrar, paddleTransactionIds: ["txn_first"]).first)
+            XCTAssertTrue(register(token, with: registrar, paddleTransactionIds: [" txn_second ", "txn_first", "", "txn_second", "txn_third"]).isEmpty)
+            await initial.value
+            await fulfillment(of: [updated], timeout: 2)
+            let bodies = try MockURLProtocol.capturedRequests.map { request in
+                try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            }
+            XCTAssertEqual(bodies.compactMap { $0["paddleTransactionIds"] as? [String] }, [
+                ["txn_first"], ["txn_first", "txn_second", "txn_third"]
+            ])
+        }
+    }
+
+    @MainActor
+    func testDuplicatePendingRegistrationPersistsNewIdsWhenResendFails() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            stubStatus(503)
+            let initial = try XCTUnwrap(register(token, with: registrar, paddleTransactionIds: ["txn_first"]).first)
+            await initial.value
+            XCTAssertTrue(register(token, with: registrar, paddleTransactionIds: [" ", "txn_first"]).isEmpty)
+            let updated = try XCTUnwrap(register(token, with: registrar, paddleTransactionIds: ["txn_second"]).first)
+            await updated.value
+
+            stubStatus(204)
+            let retry = try XCTUnwrap(makeRegistrar().retryPendingRegistrations())
+            await retry.value
+            let bodies = try MockURLProtocol.capturedRequests.map { request in
+                try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            }
+            XCTAssertEqual(bodies.compactMap { $0["paddleTransactionIds"] as? [String] }, [
+                ["txn_first"], ["txn_first", "txn_second"], ["txn_first", "txn_second"]
+            ])
+            XCTAssertNil(makeRegistrar().retryPendingRegistrations())
+        }
+    }
+
+    @MainActor
     func testRegistrationSendsPayloadAndRemovesOnEmpty204() async throws {
         try await withRegistrar { registrar, _ in
             stubStatus(204)

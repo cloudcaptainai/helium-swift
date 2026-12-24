@@ -1435,9 +1435,11 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             }
         }
 
-        coordinator.retireHandedOffBootstraps(
-            sessionId: testSessionId, primaryPriceIds: [priceId], secondTryPriceIds: [priceId]
-        )
+        let transactions = [priceId: "txn_for_pri_x"]
+        let originalRequestCount = MockURLProtocol.capturedRequests.count
+        XCTAssertTrue(coordinator.retireHandedOffBootstraps(
+            sessionId: testSessionId, primaryTransactions: transactions, secondTryTransactions: transactions
+        ))
         guard case .notStarted = coordinator.completedOutcomes(sessionId: testSessionId, priceIds: [priceId])[priceId] else {
             return XCTFail("Expected the Second Try snapshot to be cleared")
         }
@@ -1450,7 +1452,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             ) else { return XCTFail("Expected only the handed-off bootstrap to be retired") }
         }
 
-        let originalRequestCount = MockURLProtocol.capturedRequests.count
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, originalRequestCount)
         MockURLProtocol.requestHandler = bothSucceedHandler(transactionId: "txn_replacement")
         for surface in surfaces {
             coordinator.prefetch(
@@ -1463,6 +1465,15 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             XCTAssertEqual(bandit.transactionId, "txn_replacement")
         }
         XCTAssertEqual(MockURLProtocol.capturedRequests.count, originalRequestCount + 4)
+        XCTAssertFalse(coordinator.retireHandedOffBootstraps(
+            sessionId: testSessionId, primaryTransactions: transactions, secondTryTransactions: transactions
+        ))
+        for surface in surfaces {
+            guard case let .ready(bandit, _) = await coordinator.awaitOutcome(
+                sessionId: testSessionId, priceId: priceId, surface: surface
+            ) else { return XCTFail("Expected the replacement bootstrap to remain cached") }
+            XCTAssertEqual(bandit.transactionId, "txn_replacement")
+        }
     }
 
     // MARK: - Bootstrap encoding for ctx

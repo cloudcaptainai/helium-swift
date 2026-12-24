@@ -139,7 +139,7 @@ final class PaddleCheckoutPrefetchCoordinator {
             let bff = bffClient
             let discountId = discountIdByPriceId[priceId]
             let generation = UUID()
-            if surface == .secondTry { generations[key] = generation }
+            generations[key] = generation
 
             let task = Task.detached(priority: .userInitiated) { [weak self] in
                 let outcome = await Self.runPrefetchChain(
@@ -157,11 +157,9 @@ final class PaddleCheckoutPrefetchCoordinator {
                     scope: scope,
                     isSecondTry: surface == .secondTry
                 )
-                if surface == .secondTry {
-                    await MainActor.run {
-                        guard let self, self.generations[key] == generation else { return }
-                        self.completed[key] = outcome
-                    }
+                await MainActor.run {
+                    guard let self, self.generations[key] == generation else { return }
+                    self.completed[key] = outcome
                 }
                 return outcome
             }
@@ -244,13 +242,19 @@ final class PaddleCheckoutPrefetchCoordinator {
         }
     }
 
-    func retireHandedOffBootstraps(sessionId: String, primaryPriceIds: [String], secondTryPriceIds: [String]) {
-        for priceId in primaryPriceIds {
-            retire(CacheKey(sessionId: sessionId, priceId: priceId, surface: .primary))
+    func retireHandedOffBootstraps(
+        sessionId: String, primaryTransactions: [String: String], secondTryTransactions: [String: String]
+    ) -> Bool {
+        let entries = primaryTransactions.map { (CacheKey(sessionId: sessionId, priceId: $0.key, surface: .primary), $0.value) }
+            + secondTryTransactions.map { (CacheKey(sessionId: sessionId, priceId: $0.key, surface: .secondTry), $0.value) }
+        guard entries.allSatisfy({ key, transactionId in
+            guard case .ready(let bandit, _) = completed[key] else { return false }
+            return bandit.transactionId.trimmingCharacters(in: .whitespacesAndNewlines) == transactionId
+        }) else { return false }
+        for (key, _) in entries {
+            retire(key)
         }
-        for priceId in secondTryPriceIds {
-            retire(CacheKey(sessionId: sessionId, priceId: priceId, surface: .secondTry))
-        }
+        return true
     }
 
     private func retire(_ key: CacheKey) {

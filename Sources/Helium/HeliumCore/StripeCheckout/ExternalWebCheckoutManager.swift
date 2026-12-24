@@ -53,7 +53,6 @@ public class ExternalWebCheckoutManager: NSObject {
     private var foregroundObserver: NSObjectProtocol?
     private var foregroundCheckTask: Task<Void, Never>?
     private var pendingBackgroundObserver: NSObjectProtocol?
-    private var paddleCheckoutHandoffsInProgress: Set<String> = []
 
     // Server-managed checkout observation
     private struct CheckoutObservation {
@@ -100,16 +99,7 @@ public class ExternalWebCheckoutManager: NSObject {
         paywallSession: PaywallSession,
         paywallTraits: HeliumUserTraits? = nil
     ) async throws -> WebCheckoutOutcome {
-        let isPaddle = provider.kind == .paddle
-        if isPaddle, !paddleCheckoutHandoffsInProgress.insert(paywallSession.sessionId).inserted {
-            return .cancelled
-        }
-        defer {
-            if isPaddle {
-                paddleCheckoutHandoffsInProgress.remove(paywallSession.sessionId)
-            }
-        }
-        return try await withFlowTelemetry(productKey: productKey, paywallSession: paywallSession) {
+        try await withFlowTelemetry(productKey: productKey, paywallSession: paywallSession) {
             try await self.runCheckoutFlow(
                 for: productKey,
                 triggerName: triggerName,
@@ -191,6 +181,7 @@ public class ExternalWebCheckoutManager: NSObject {
                     paywallTraits: paywallTraits
                 )
             }
+            PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
 
             let awaitStart = Date()
             let outcomes = await PaddleCheckoutPrefetchCoordinator.shared.collectPrefetchOutcomes(
@@ -427,21 +418,12 @@ public class ExternalWebCheckoutManager: NSObject {
                 from: secondTryContext?["paddleBootstraps"] as? [String: Any]
             )
             let handedOffIds = Set(primaryTransactions.values).union(secondTryTransactions.values).sorted()
+            guard PaddleCheckoutPrefetchCoordinator.shared.retireHandedOffBootstraps(
+                sessionId: paywallSession.sessionId,
+                primaryTransactions: primaryTransactions,
+                secondTryTransactions: secondTryTransactions
+            ) else { return .cancelled }
             registerContinuedTokens(paddleTransactionIds: handedOffIds)
-            if !handedOffIds.isEmpty {
-                let coordinator = PaddleCheckoutPrefetchCoordinator.shared
-                coordinator.retireHandedOffBootstraps(
-                    sessionId: paywallSession.sessionId,
-                    primaryPriceIds: Array(primaryTransactions.keys),
-                    secondTryPriceIds: Array(secondTryTransactions.keys)
-                )
-                coordinator.startPrefetchIfReady(paywallSession: paywallSession)
-                if a2wEnabled,
-                   let tappedPriceId = PaddleCheckoutPrefetchCoordinator.extractPriceId(from: productKey),
-                   primaryTransactions[tappedPriceId] != nil {
-                    coordinator.prefetch(paywallSession: paywallSession, compositeKeys: [productKey], paywallTraits: paywallTraits)
-                }
-            }
         }
 
         return try await openEnrichedCheckoutURL(

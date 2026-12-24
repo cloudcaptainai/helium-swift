@@ -19,7 +19,7 @@ final class ExternalPurchaseTokenRegistrar {
         let userId: String
         let persistentId: String
         let paywallSessionId: String?
-        let paddleTransactionIds: [String]?
+        var paddleTransactionIds: [String]?
 
         var key: String { scope + ":" + externalPurchaseId.lowercased() }
 
@@ -90,7 +90,11 @@ final class ExternalPurchaseTokenRegistrar {
     ) -> [Task<Void, Never>] {
         let baseURL = client.heliumBaseURL
         let scope = Self.scope(apiKey: apiKey, baseURL: baseURL)
-        var registrations: [Registration] = []
+        var seen = Set<String>()
+        let transactionIds = (paddleTransactionIds ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        var updatedKeys: [String] = []
         for token in tokens {
             let registration = Registration(
                 scope: scope,
@@ -103,19 +107,29 @@ final class ExternalPurchaseTokenRegistrar {
                 userId: userId,
                 persistentId: persistentId,
                 paywallSessionId: paywallSessionId,
-                paddleTransactionIds: paddleTransactionIds
+                paddleTransactionIds: transactionIds.isEmpty ? nil : transactionIds
             )
-            guard !pending.contains(where: { $0.key == registration.key }) else { continue }
-            pending.append(registration)
-            registrations.append(registration)
+            if let index = pending.firstIndex(where: { $0.key == registration.key }) {
+                let existingIds = pending[index].paddleTransactionIds ?? []
+                let existing = Set(existingIds)
+                let added = transactionIds.filter { !existing.contains($0) }
+                guard !added.isEmpty else { continue }
+                pending[index].paddleTransactionIds = existingIds + added
+                if inFlight.contains(registration.key) {
+                    retryRequested.insert(registration.key)
+                }
+            } else {
+                pending.append(registration)
+            }
+            updatedKeys.append(registration.key)
         }
-        guard !registrations.isEmpty else { return [] }
+        guard !updatedKeys.isEmpty else { return [] }
         if pending.count > Self.maximumPendingCount {
             pending.removeFirst(pending.count - Self.maximumPendingCount)
         }
         persistPending()
-        return registrations.compactMap { registration in
-            send(registration, apiKey: apiKey, baseURL: baseURL)
+        return updatedKeys.compactMap { key in
+            send(key, apiKey: apiKey, baseURL: baseURL)
         }
     }
 
@@ -151,22 +165,22 @@ final class ExternalPurchaseTokenRegistrar {
             }
             for registration in registrations {
                 guard canRetry(apiKey: apiKey, baseURL: baseURL) else { break }
-                await send(registration, apiKey: apiKey, baseURL: baseURL)?.value
+                await send(registration.key, apiKey: apiKey, baseURL: baseURL)?.value
             }
         }
         return retryTask
     }
 
     @discardableResult
-    private func send(_ registration: Registration, apiKey: String, baseURL: String) -> Task<Void, Never>? {
-        guard pending.contains(where: { $0.key == registration.key }), inFlight.insert(registration.key).inserted else {
+    private func send(_ key: String, apiKey: String, baseURL: String) -> Task<Void, Never>? {
+        guard let registration = pending.first(where: { $0.key == key }), inFlight.insert(key).inserted else {
             return nil
         }
         return ExternalPurchaseRegistrationBackgroundTask().run {
             defer {
-                self.inFlight.remove(registration.key)
-                if self.retryRequested.remove(registration.key) != nil,
-                   self.pending.contains(where: { $0.key == registration.key }),
+                self.inFlight.remove(key)
+                if self.retryRequested.remove(key) != nil,
+                   self.pending.contains(where: { $0.key == key }),
                    self.canRetry(apiKey: apiKey, baseURL: baseURL) {
                     self.retryPendingRegistrations(recordInFlight: false)
                 }
@@ -182,7 +196,7 @@ final class ExternalPurchaseTokenRegistrar {
             } catch {
                 return
             }
-            self.pending.removeAll { $0.key == registration.key }
+            self.pending.removeAll { $0.key == key && $0.paddleTransactionIds == registration.paddleTransactionIds }
             self.persistPending()
         }
     }
