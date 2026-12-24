@@ -148,11 +148,10 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
 
         XCTAssertEqual(result, .cancelled(storeCountryCode: "NL"))
         XCTAssertEqual(provider.recordedCalls, ["isEligible", "showNotice(browser)"])
-        XCTAssertNil(manager.latestTokens())
     }
 
     @MainActor
-    func testAuthorizeLinkOut_userContinues_fetchesAndCachesTokens() async throws {
+    func testAuthorizeLinkOut_userContinues_fetchesTokens() async throws {
         let provider = StubExternalPurchaseProvider(
             eligible: true,
             noticeOutcome: .continued,
@@ -173,7 +172,6 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             services: "eyJleHRlcm5hbFB1cmNoYXNlSWQiOiJzdmMifQ"
         )
         XCTAssertEqual(result, .continued(storeCountryCode: "DE", tokens: expectedTokens))
-        XCTAssertEqual(manager.latestTokens(), expectedTokens)
         XCTAssertEqual(Array(provider.recordedCalls.prefix(2)), ["isEligible", "showNotice(browser)"])
         XCTAssertEqual(Set(provider.recordedCalls.dropFirst(2)), Set(["token(ACQUISITION)", "token(SERVICES)"]))
     }
@@ -233,7 +231,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testAuthorizeLinkOut_clearsCachedTokensOnCancelAndNonEUStorefront() async throws {
+    func testAuthorizeLinkOut_afterEUCheckout_skipsStoreKitForNonEUStorefront() async throws {
         let continuedProvider = StubExternalPurchaseProvider(
             eligible: true,
             noticeOutcome: .continued,
@@ -244,14 +242,14 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             storeCountryCodeProvider: { "DE" }
         )
         _ = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
-        XCTAssertEqual(manager.latestTokens(), ExternalPurchaseTokens(acquisition: "acq_cached", services: nil))
+        let calls = continuedProvider.recordedCalls
 
         let nonEUResult = try await manager.authorizeLinkOut(
             browserStyle: .externalBrowser,
             storeCountryCodeOverride: "US"
         )
         XCTAssertEqual(nonEUResult, .notRequired(storeCountryCode: "US"))
-        XCTAssertNil(manager.latestTokens())
+        XCTAssertEqual(continuedProvider.recordedCalls, calls)
     }
 
     @MainActor
@@ -762,46 +760,6 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
         XCTAssertEqual(props["errorMessage"] as? String, "StoreKit sheet failed")
         XCTAssertEqual(props["storefrontUnknown"] as? Bool, true)
         XCTAssertEqual(props["tokenFetchTimedOut"] as? Bool, true)
-    }
-
-    // MARK: - Token ctx dictionary normalization
-
-    func testExternalPurchaseTokens_ctxDictionaryOmitsEmptyAndWhitespaceValues() {
-        XCTAssertNil(ExternalPurchaseTokens(acquisition: nil, services: nil).ctxDictionary)
-        XCTAssertNil(ExternalPurchaseTokens(acquisition: "  ", services: "").ctxDictionary)
-        XCTAssertEqual(
-            ExternalPurchaseTokens(acquisition: " acq_1 ", services: nil).ctxDictionary,
-            ["acquisition": "acq_1"]
-        )
-        XCTAssertEqual(
-            ExternalPurchaseTokens(acquisition: "acq_1", services: "svc_2").ctxDictionary,
-            ["acquisition": "acq_1", "services": "svc_2"]
-        )
-    }
-
-    // MARK: - Payment payload forwarding
-
-    func testPaymentBaseRequestBody_forwardsExternalPurchaseTokensWhenPresent() throws {
-        Helium.lastApiKeyUsed = "test_api_key_ext_purchase"
-        defer { Helium.lastApiKeyUsed = nil }
-
-        let tokens = ExternalPurchaseTokens(acquisition: "acq_pay_1", services: "svc_pay_2")
-        let withTokens = try HeliumPaymentAPIClient.shared.baseRequestBody(
-            provider: .paddle,
-            externalPurchaseTokens: tokens
-        )
-        let forwarded = try XCTUnwrap(withTokens["externalPurchaseTokens"] as? [String: String])
-        XCTAssertEqual(forwarded["acquisition"], "acq_pay_1")
-        XCTAssertEqual(forwarded["services"], "svc_pay_2")
-
-        let withoutTokens = try HeliumPaymentAPIClient.shared.baseRequestBody(
-            provider: .paddle,
-            externalPurchaseTokens: nil
-        )
-        XCTAssertNil(withoutTokens["externalPurchaseTokens"])
-
-        let defaultBody = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: .paddle)
-        XCTAssertNil(defaultBody["externalPurchaseTokens"])
     }
 
     // MARK: - Launch eligibility reporting

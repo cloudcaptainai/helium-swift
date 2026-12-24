@@ -550,15 +550,15 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         )
     }
 
-    private func bothSucceedHandler() -> ((URLRequest) throws -> (HTTPURLResponse, Data?)) {
+    private func bothSucceedHandler(transactionId: String = "txn_for_pri_x") -> ((URLRequest) throws -> (HTTPURLResponse, Data?)) {
         return { request in
             let url = request.url!.absoluteString
             if url.contains("/paddle/create-transaction-for-paywall") {
                 let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-                return (response, self.banditSuccessBody(transactionId: "txn_for_pri_x").data(using: .utf8)!)
+                return (response, self.banditSuccessBody(transactionId: transactionId).data(using: .utf8)!)
             } else if url.contains("/transaction-checkout") {
                 let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
-                return (response, self.bffSuccessBody(checkoutId: "che_session_x", transactionId: "txn_for_pri_x").data(using: .utf8)!)
+                return (response, self.bffSuccessBody(checkoutId: "che_session_x", transactionId: transactionId).data(using: .utf8)!)
             }
             throw NSError(domain: "PaddleCheckoutPrefetchCoordinatorTests", code: 0,
                           userInfo: [NSLocalizedDescriptionKey: "Unexpected URL: \(url)"])
@@ -1617,6 +1617,16 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
     }
 
     // MARK: - Bootstrap encoding for ctx
+
+    func testTransactionIdsByPriceReadsOnlyNonBlankBanditIds() {
+        let bootstraps: [String: Any] = [
+            "pri_valid": ["banditResponse": ["transactionId": " txn_checkout "]],
+            "pri_blank": ["banditResponse": ["transactionId": "  "]],
+            "pri_missing": ["paddleCheckoutResponse": ["transaction_id": "txn_ignored"]],
+        ]
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: bootstraps), ["pri_valid": "txn_checkout"])
+        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: nil).isEmpty)
+    }
 
     private func paddleResponseFixtureWithCruft(
         checkoutId: String = "che_x",

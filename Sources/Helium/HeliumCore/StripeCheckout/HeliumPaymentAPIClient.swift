@@ -20,7 +20,17 @@ public class HeliumPaymentAPIClient {
     // MARK: - Networking
 
     public func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
-        let request = try makePostRequest(path: path, body: body)
+        let (data, _) = try await postData(path, body: body, baseURL: heliumBaseURL)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func post(_ path: String, body: [String: Any], baseURL: String) async throws -> Int {
+        let (_, statusCode) = try await postData(path, body: body, baseURL: baseURL)
+        return statusCode
+    }
+
+    private func postData(_ path: String, body: [String: Any], baseURL: String) async throws -> (Data, Int) {
+        let request = try makePostRequest(path: path, body: body, baseURL: baseURL)
         let (data, response) = try await urlSession.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
 
@@ -28,13 +38,13 @@ public class HeliumPaymentAPIClient {
             throw genericServerError(statusCode: statusCode, body: data)
         }
 
-        return try JSONDecoder().decode(T.self, from: data)
+        return (data, statusCode)
     }
 
     // MARK: - Request / response shared helpers
 
-    private func makePostRequest(path: String, body: [String: Any]) throws -> URLRequest {
-        guard let url = URL(string: heliumBaseURL + path) else {
+    private func makePostRequest(path: String, body: [String: Any], baseURL: String? = nil) throws -> URLRequest {
+        guard let url = URL(string: (baseURL ?? heliumBaseURL) + path) else {
             throw HeliumPaymentAPIError.invalidEndpoint(path: path)
         }
         var request = URLRequest(url: url)
@@ -65,8 +75,7 @@ public class HeliumPaymentAPIClient {
 
     func baseRequestBody(
         provider: PaymentProviderConfig,
-        productId: String? = nil,
-        externalPurchaseTokens: ExternalPurchaseTokens? = nil
+        productId: String? = nil
     ) throws -> [String: Any] {
         guard let apiKey = Helium.lastApiKeyUsed else {
             throw HeliumPaymentAPIError.notInitialized
@@ -98,9 +107,6 @@ public class HeliumPaymentAPIClient {
         }
         if let productId {
             body["productPriceId"] = productId
-        }
-        if let tokenDict = externalPurchaseTokens?.ctxDictionary {
-            body["externalPurchaseTokens"] = tokenDict
         }
         return body
     }

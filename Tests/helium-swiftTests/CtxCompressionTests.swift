@@ -927,9 +927,9 @@ final class CtxCompressionTests: XCTestCase {
         XCTAssertNil(parsed["paddleAlreadyEntitled"], "Omitted when caller passes nil")
     }
 
-    // MARK: - externalPurchaseTokens round-trip through ctx
+    // MARK: - Apple external purchase IDs round-trip through ctx
 
-    func testBuildEnrichedCheckoutURL_includesExternalPurchaseTokensWhenProvided() async throws {
+    func testBuildEnrichedCheckoutURL_includesAppleExternalPurchaseIdsWithoutRawTokens() async throws {
         Helium.lastApiKeyUsed = "test_api_key_for_compression"
         defer { Helium.lastApiKeyUsed = nil }
 
@@ -948,16 +948,16 @@ final class CtxCompressionTests: XCTestCase {
             paywallSession: PaywallSession(trigger: "t", paywallInfo: nil, fallbackType: .notFallback, presentationContext: .empty)
         )
 
-        let tokens = ExternalPurchaseTokens(
-            acquisition: "acq_token_value",
-            services: "svc_token_value"
-        )
+        let ids = [
+            "acquisition": "274B8A00-BCBD-4F9A-8C9E-613F2945BB34",
+            "services": "62B55FE4-1996-4231-B8A3-706DF761E425"
+        ]
         let url = try manager.buildEnrichedCheckoutURL(
             baseURL: baseURL, analyticsEvent: analyticsEvent,
             productKey: "pro_x:pri_monthly", triggerName: "t",
             successURL: "ok", cancelURL: "no",
             introOfferEligible: true,
-            externalPurchaseTokens: tokens
+            appleExternalPurchaseIds: ids
         )
 
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -968,12 +968,11 @@ final class CtxCompressionTests: XCTestCase {
         let decompressed = try decompressWithAppleZlib(compressed, originalSize: 16_384)
         let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
 
-        let tokenMap = try XCTUnwrap(parsed["externalPurchaseTokens"] as? [String: String])
-        XCTAssertEqual(tokenMap["acquisition"], "acq_token_value")
-        XCTAssertEqual(tokenMap["services"], "svc_token_value")
+        XCTAssertEqual(parsed["appleExternalPurchaseIds"] as? [String: String], ids)
+        XCTAssertNil(parsed["externalPurchaseTokens"])
     }
 
-    func testBuildEnrichedCheckoutURL_omitsExternalPurchaseTokensWhenNilOrEmpty() async throws {
+    func testBuildEnrichedCheckoutURL_omitsEmptyAppleExternalPurchaseIds() async throws {
         Helium.lastApiKeyUsed = "test_api_key_for_compression"
         defer { Helium.lastApiKeyUsed = nil }
 
@@ -996,8 +995,7 @@ final class CtxCompressionTests: XCTestCase {
             baseURL: baseURL, analyticsEvent: analyticsEvent,
             productKey: "pro_x:pri_monthly", triggerName: "t",
             successURL: "ok", cancelURL: "no",
-            introOfferEligible: true,
-            externalPurchaseTokens: ExternalPurchaseTokens(acquisition: nil, services: "  ")
+            introOfferEligible: true
         )
 
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -1007,6 +1005,7 @@ final class CtxCompressionTests: XCTestCase {
         let decompressed = try decompressWithAppleZlib(compressed, originalSize: 8_192)
         let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
 
+        XCTAssertNil(parsed["appleExternalPurchaseIds"])
         XCTAssertNil(parsed["externalPurchaseTokens"])
     }
 

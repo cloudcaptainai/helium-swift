@@ -139,7 +139,7 @@ final class PaddleCheckoutPrefetchCoordinator {
             let bff = bffClient
             let discountId = discountIdByPriceId[priceId]
             let generation = UUID()
-            if surface == .secondTry { generations[key] = generation }
+            generations[key] = generation
 
             let task = Task.detached(priority: .userInitiated) { [weak self] in
                 let outcome = await Self.runPrefetchChain(
@@ -157,11 +157,9 @@ final class PaddleCheckoutPrefetchCoordinator {
                     scope: scope,
                     isSecondTry: surface == .secondTry
                 )
-                if surface == .secondTry {
-                    await MainActor.run {
-                        guard let self, self.generations[key] == generation else { return }
-                        self.completed[key] = outcome
-                    }
+                await MainActor.run {
+                    guard let self, self.generations[key] == generation else { return }
+                    self.completed[key] = outcome
                 }
                 return outcome
             }
@@ -240,12 +238,10 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     func cancelForSession(sessionId: String) {
         for key in Array(cache.keys) where key.sessionId == sessionId {
-            if let task = cache.removeValue(forKey: key) {
-                task.cancel()
-            }
+            cache.removeValue(forKey: key)?.cancel()
+            completed.removeValue(forKey: key)
+            generations.removeValue(forKey: key)
         }
-        completed = completed.filter { $0.key.sessionId != sessionId }
-        generations = generations.filter { $0.key.sessionId != sessionId }
     }
 
     func completedOutcomes(sessionId: String, priceIds: [String]) -> [String: PaddlePrefetchOutcome] {
@@ -290,6 +286,16 @@ final class PaddleCheckoutPrefetchCoordinator {
         return encodeFilteredOutcomes(outcomesByPriceId: outcomesByPriceId) { outcome in
             guard case let .ready(bandit, paddle) = outcome else { return nil }
             return encodeReadyBootstrap(bandit: bandit, paddle: paddle)
+        }
+    }
+
+    nonisolated static func transactionIdsByPrice(from bootstraps: [String: Any]?) -> [String: String] {
+        (bootstraps ?? [:]).compactMapValues { bootstrap in
+            guard let bootstrap = bootstrap as? [String: Any],
+                  let bandit = bootstrap["banditResponse"] as? [String: Any],
+                  let id = (bandit["transactionId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty else { return nil }
+            return id
         }
     }
 

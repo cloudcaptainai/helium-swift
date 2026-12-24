@@ -233,6 +233,7 @@ public struct HeliumFetchedConfig: Codable {
 
     var paddleClientToken: String?
     var paddleSupportedCountries: [String]?
+    var externalPurchaseRegistrationToken: String?
 
     var featureFlags: JSON?
     

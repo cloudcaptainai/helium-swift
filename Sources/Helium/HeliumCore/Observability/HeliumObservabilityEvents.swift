@@ -332,6 +332,32 @@ struct ExternalPurchaseNoticeResolved: HeliumObservabilityEvent {
     }
 }
 
+enum ExternalPurchaseTokenRegistrationOutcomeKind: String {
+    case succeeded, dropped
+    case queuedRetry = "queued_retry"
+}
+
+struct ExternalPurchaseTokenRegistrationCompleted: HeliumObservabilityEvent {
+    let tokenType: ExternalPurchaseTokenType
+    let outcome: ExternalPurchaseTokenRegistrationOutcomeKind
+    let httpStatus: Int?
+    let isRetry: Bool
+    let transactionIdCount: Int
+
+    var name: String { "external_purchase_token_registration_completed" }
+    var tags: Set<HeliumObservabilityTag> { [.webCheckout] }
+    var properties: [String: Any] {
+        var p: [String: Any] = [
+            "tokenType": tokenType.rawValue,
+            "outcome": outcome.rawValue,
+            "isRetry": isRetry,
+            "transactionIdCount": transactionIdCount,
+        ]
+        if let httpStatus { p["httpStatus"] = httpStatus }
+        return p
+    }
+}
+
 struct WebCheckoutFlowStarted: HeliumObservabilityEvent {
     let provider: String
     let productKey: String
