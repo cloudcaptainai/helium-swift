@@ -240,12 +240,23 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     func cancelForSession(sessionId: String) {
         for key in Array(cache.keys) where key.sessionId == sessionId {
-            if let task = cache.removeValue(forKey: key) {
-                task.cancel()
-            }
+            retire(key)
         }
-        completed = completed.filter { $0.key.sessionId != sessionId }
-        generations = generations.filter { $0.key.sessionId != sessionId }
+    }
+
+    func retireHandedOffBootstraps(sessionId: String, primaryPriceIds: [String], secondTryPriceIds: [String]) {
+        for priceId in primaryPriceIds {
+            retire(CacheKey(sessionId: sessionId, priceId: priceId, surface: .primary))
+        }
+        for priceId in secondTryPriceIds {
+            retire(CacheKey(sessionId: sessionId, priceId: priceId, surface: .secondTry))
+        }
+    }
+
+    private func retire(_ key: CacheKey) {
+        cache.removeValue(forKey: key)?.cancel()
+        completed.removeValue(forKey: key)
+        generations.removeValue(forKey: key)
     }
 
     func completedOutcomes(sessionId: String, priceIds: [String]) -> [String: PaddlePrefetchOutcome] {
@@ -290,6 +301,16 @@ final class PaddleCheckoutPrefetchCoordinator {
         return encodeFilteredOutcomes(outcomesByPriceId: outcomesByPriceId) { outcome in
             guard case let .ready(bandit, paddle) = outcome else { return nil }
             return encodeReadyBootstrap(bandit: bandit, paddle: paddle)
+        }
+    }
+
+    nonisolated static func transactionIdsByPrice(from bootstraps: [String: Any]?) -> [String: String] {
+        (bootstraps ?? [:]).compactMapValues { bootstrap in
+            guard let bootstrap = bootstrap as? [String: Any],
+                  let bandit = bootstrap["banditResponse"] as? [String: Any],
+                  let id = (bandit["transactionId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty else { return nil }
+            return id
         }
     }
 

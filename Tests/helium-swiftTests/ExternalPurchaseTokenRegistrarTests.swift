@@ -123,6 +123,7 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             XCTAssertEqual(body["userId"] as? String, "user")
             XCTAssertEqual(body["persistentId"] as? String, "persistent")
             XCTAssertEqual(body["paywallSessionId"] as? String, "session")
+            XCTAssertNil(body["paddleTransactionIds"])
             XCTAssertNil(registrar.retryPendingRegistrations())
         }
     }
@@ -132,7 +133,8 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
         try await withRegistrar { registrar, makeRegistrar in
             let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: nil, services: makeToken()).decoded.first)
             stubStatus(503)
-            let initial = try XCTUnwrap(register(token, with: registrar).first)
+            let transactionIds = ["txn_primary", "txn_second_try"]
+            let initial = try XCTUnwrap(register(token, with: registrar, paddleTransactionIds: transactionIds).first)
             await initial.value
 
             stubStatus(429)
@@ -152,6 +154,7 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             }
             XCTAssertEqual(bodies.count, 3)
             let first = try XCTUnwrap(bodies.first)
+            XCTAssertEqual(first["paddleTransactionIds"] as? [String], transactionIds)
             XCTAssertTrue(bodies.dropFirst().allSatisfy { $0.isEqual(first) })
             XCTAssertNil(makeRegistrar().retryPendingRegistrations())
         }
@@ -190,10 +193,15 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
-    private func register(_ token: DecodedExternalPurchaseToken, with registrar: ExternalPurchaseTokenRegistrar) -> [Task<Void, Never>] {
+    private func register(
+        _ token: DecodedExternalPurchaseToken,
+        with registrar: ExternalPurchaseTokenRegistrar,
+        paddleTransactionIds: [String]? = nil
+    ) -> [Task<Void, Never>] {
         registrar.register(
             [token], bundleId: "com.example.app", environment: "sandbox", userId: "user",
-            persistentId: "persistent", paywallSessionId: "session", apiKey: "test_sdk_api_key"
+            persistentId: "persistent", paywallSessionId: "session",
+            paddleTransactionIds: paddleTransactionIds, apiKey: "test_sdk_api_key"
         )
     }
 

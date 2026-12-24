@@ -550,15 +550,15 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         )
     }
 
-    private func bothSucceedHandler() -> ((URLRequest) throws -> (HTTPURLResponse, Data?)) {
+    private func bothSucceedHandler(transactionId: String = "txn_for_pri_x") -> ((URLRequest) throws -> (HTTPURLResponse, Data?)) {
         return { request in
             let url = request.url!.absoluteString
             if url.contains("/paddle/create-transaction-for-paywall") {
                 let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-                return (response, self.banditSuccessBody(transactionId: "txn_for_pri_x").data(using: .utf8)!)
+                return (response, self.banditSuccessBody(transactionId: transactionId).data(using: .utf8)!)
             } else if url.contains("/transaction-checkout") {
                 let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
-                return (response, self.bffSuccessBody(checkoutId: "che_session_x", transactionId: "txn_for_pri_x").data(using: .utf8)!)
+                return (response, self.bffSuccessBody(checkoutId: "che_session_x", transactionId: transactionId).data(using: .utf8)!)
             }
             throw NSError(domain: "PaddleCheckoutPrefetchCoordinatorTests", code: 0,
                           userInfo: [NSLocalizedDescriptionKey: "Unexpected URL: \(url)"])
@@ -1419,7 +1419,63 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         }
     }
 
+    func testRetireHandedOffBootstrapsClearsOnlySelectedEntriesAndAllowsFreshPrefetch() async throws {
+        MockURLProtocol.requestHandler = bothSucceedHandler()
+        let priceId = "pri_x"
+        let surfaces: [PaddlePrefetchSurface] = [.primary, .secondTry]
+        for surface in surfaces {
+            coordinator.prefetch(
+                paywallSession: testSession, priceIds: [priceId, "pri_unused"],
+                paddleClientToken: "live_xyz", iosBundleId: nil, surface: surface
+            )
+            for price in [priceId, "pri_unused"] {
+                guard case .ready = await coordinator.awaitOutcome(
+                    sessionId: testSessionId, priceId: price, surface: surface
+                ) else { return XCTFail("Expected a ready bootstrap for \(price)") }
+            }
+        }
+
+        coordinator.retireHandedOffBootstraps(
+            sessionId: testSessionId, primaryPriceIds: [priceId], secondTryPriceIds: [priceId]
+        )
+        guard case .notStarted = coordinator.completedOutcomes(sessionId: testSessionId, priceIds: [priceId])[priceId] else {
+            return XCTFail("Expected the Second Try snapshot to be cleared")
+        }
+
+        for surface in surfaces {
+            guard case .notStarted = await coordinator.awaitOutcome(
+                sessionId: testSessionId, priceId: priceId, surface: surface
+            ), case .ready = await coordinator.awaitOutcome(
+                sessionId: testSessionId, priceId: "pri_unused", surface: surface
+            ) else { return XCTFail("Expected only the handed-off bootstrap to be retired") }
+        }
+
+        let originalRequestCount = MockURLProtocol.capturedRequests.count
+        MockURLProtocol.requestHandler = bothSucceedHandler(transactionId: "txn_replacement")
+        for surface in surfaces {
+            coordinator.prefetch(
+                paywallSession: testSession, priceIds: [priceId],
+                paddleClientToken: "live_xyz", iosBundleId: nil, surface: surface
+            )
+            guard case let .ready(bandit, _) = await coordinator.awaitOutcome(
+                sessionId: testSessionId, priceId: priceId, surface: surface
+            ) else { return XCTFail("Expected a replacement bootstrap") }
+            XCTAssertEqual(bandit.transactionId, "txn_replacement")
+        }
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, originalRequestCount + 4)
+    }
+
     // MARK: - Bootstrap encoding for ctx
+
+    func testTransactionIdsByPriceReadsOnlyNonBlankBanditIds() {
+        let bootstraps: [String: Any] = [
+            "pri_valid": ["banditResponse": ["transactionId": " txn_checkout "]],
+            "pri_blank": ["banditResponse": ["transactionId": "  "]],
+            "pri_missing": ["paddleCheckoutResponse": ["transaction_id": "txn_ignored"]],
+        ]
+        XCTAssertEqual(PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: bootstraps), ["pri_valid": "txn_checkout"])
+        XCTAssertTrue(PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: nil).isEmpty)
+    }
 
     private func paddleResponseFixtureWithCruft(
         checkoutId: String = "che_x",

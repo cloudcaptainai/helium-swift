@@ -19,6 +19,7 @@ final class ExternalPurchaseTokenRegistrar {
         let userId: String
         let persistentId: String
         let paywallSessionId: String?
+        let paddleTransactionIds: [String]?
 
         var key: String { scope + ":" + externalPurchaseId.lowercased() }
 
@@ -35,6 +36,9 @@ final class ExternalPurchaseTokenRegistrar {
             ]
             body["tokenCreationDate"] = tokenCreationDate
             body["paywallSessionId"] = paywallSessionId
+            if let paddleTransactionIds, !paddleTransactionIds.isEmpty {
+                body["paddleTransactionIds"] = paddleTransactionIds
+            }
             if let registrationToken, !registrationToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 body["registrationToken"] = registrationToken
             }
@@ -81,6 +85,7 @@ final class ExternalPurchaseTokenRegistrar {
         userId: String,
         persistentId: String,
         paywallSessionId: String?,
+        paddleTransactionIds: [String]? = nil,
         apiKey: String
     ) -> [Task<Void, Never>] {
         let baseURL = client.heliumBaseURL
@@ -97,7 +102,8 @@ final class ExternalPurchaseTokenRegistrar {
                 environment: environment,
                 userId: userId,
                 persistentId: persistentId,
-                paywallSessionId: paywallSessionId
+                paywallSessionId: paywallSessionId,
+                paddleTransactionIds: paddleTransactionIds
             )
             guard !pending.contains(where: { $0.key == registration.key }) else { continue }
             pending.append(registration)
