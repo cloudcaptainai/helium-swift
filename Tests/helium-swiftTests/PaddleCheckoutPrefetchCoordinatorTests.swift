@@ -1401,8 +1401,10 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             tappedPriceId: "pri_big",
             notReadyPriceIds: ["pri_big"]
         ))
-        XCTAssertLessThanOrEqual(reason.count, 500)
+        XCTAssertEqual(reason, truncatedForObservability(error.errorDescription))
         XCTAssertTrue(reason.hasPrefix("Helium Payment API error (502):"))
+        XCTAssertTrue(reason.hasSuffix("…(truncated)"))
+        XCTAssertLessThan(reason.count, oversizedBody.count)
     }
 
     // MARK: - alreadyEntitled
