@@ -222,17 +222,30 @@ public class ExternalWebCheckoutManager: NSObject {
                 throw WebCheckoutError.californiaBuyerBlocked(postalCode: caPostal)
             }
 
-            // Every offered product must be in a renderable state.
-            let notReadyOffered = allPriceIds.filter { priceId in
+            // Every offered product must be in a renderable state, and a failed
+            // prefetch for the tapped product always blocks checkout.
+            var notReadyPriceIds = allPriceIds.filter { priceId in
                 switch outcomes[priceId] ?? .notStarted {
                 case .ready, .alreadyEntitled: return false
                 case .failed, .notStarted: return true
                 }
             }
-            if !notReadyOffered.isEmpty {
+            if !allPriceIds.contains(tappedPriceId),
+               case .failed = outcomes[tappedPriceId] {
+                notReadyPriceIds.append(tappedPriceId)
+            }
+            if !notReadyPriceIds.isEmpty {
+                let failureReason = Self.prefetchFailureReason(
+                    in: outcomes,
+                    tappedPriceId: tappedPriceId,
+                    notReadyPriceIds: notReadyPriceIds
+                )
                 HeliumLogger.log(.debug, category: .entitlements,
-                                 "\(provider.displayName) prefetch not ready for offered priceIds: \(notReadyOffered) — failing checkout")
-                throw WebCheckoutError.paddlePrefetchNotReady(priceIds: notReadyOffered)
+                                 "\(provider.displayName) prefetch not ready for priceIds: \(notReadyPriceIds)\(failureReason.map { " (\($0))" } ?? "") — failing checkout")
+                throw WebCheckoutError.paddlePrefetchNotReady(
+                    priceIds: notReadyPriceIds,
+                    failureReason: failureReason
+                )
             }
 
             paddleBootstrapsDict = PaddleCheckoutPrefetchCoordinator.encodeBootstrapsToCtx(
@@ -478,6 +491,28 @@ public class ExternalWebCheckoutManager: NSObject {
         HeliumLogger.log(.debug, category: .entitlements,
                          "\(PaymentProviderConfig.paddle.displayName) prefetch blocked for non-US IP country \(blocked.countryCode ?? "unknown") — failing checkout")
         throw WebCheckoutError.nonUSBuyerBlocked(countryCode: blocked.countryCode)
+    }
+
+    static func prefetchFailureReason(
+        in outcomes: [String: PaddlePrefetchOutcome],
+        tappedPriceId: String,
+        notReadyPriceIds: [String]
+    ) -> String? {
+        let orderedPriceIds: [String]
+        if notReadyPriceIds.contains(tappedPriceId) {
+            orderedPriceIds = [tappedPriceId] + notReadyPriceIds.filter { $0 != tappedPriceId }
+        } else {
+            orderedPriceIds = notReadyPriceIds
+        }
+        for priceId in orderedPriceIds {
+            if case .failed(let error) = outcomes[priceId] {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                if !message.isEmpty {
+                    return message
+                }
+            }
+        }
+        return nil
     }
 
     /// Whether this customer is deemed intro-offer eligible for the web paywall.
