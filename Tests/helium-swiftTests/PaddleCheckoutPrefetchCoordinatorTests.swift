@@ -1419,63 +1419,6 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
         }
     }
 
-    func testRetireHandedOffBootstrapsClearsOnlySelectedEntriesAndAllowsFreshPrefetch() async throws {
-        MockURLProtocol.requestHandler = bothSucceedHandler()
-        let priceId = "pri_x"
-        let surfaces: [PaddlePrefetchSurface] = [.primary, .secondTry]
-        for surface in surfaces {
-            coordinator.prefetch(
-                paywallSession: testSession, priceIds: [priceId, "pri_unused"],
-                paddleClientToken: "live_xyz", iosBundleId: nil, surface: surface
-            )
-            for price in [priceId, "pri_unused"] {
-                guard case .ready = await coordinator.awaitOutcome(
-                    sessionId: testSessionId, priceId: price, surface: surface
-                ) else { return XCTFail("Expected a ready bootstrap for \(price)") }
-            }
-        }
-
-        let transactions = [priceId: "txn_for_pri_x"]
-        let originalRequestCount = MockURLProtocol.capturedRequests.count
-        XCTAssertTrue(coordinator.retireHandedOffBootstraps(
-            sessionId: testSessionId, primaryTransactions: transactions, secondTryTransactions: transactions
-        ))
-        guard case .notStarted = coordinator.completedOutcomes(sessionId: testSessionId, priceIds: [priceId])[priceId] else {
-            return XCTFail("Expected the Second Try snapshot to be cleared")
-        }
-
-        for surface in surfaces {
-            guard case .notStarted = await coordinator.awaitOutcome(
-                sessionId: testSessionId, priceId: priceId, surface: surface
-            ), case .ready = await coordinator.awaitOutcome(
-                sessionId: testSessionId, priceId: "pri_unused", surface: surface
-            ) else { return XCTFail("Expected only the handed-off bootstrap to be retired") }
-        }
-
-        XCTAssertEqual(MockURLProtocol.capturedRequests.count, originalRequestCount)
-        MockURLProtocol.requestHandler = bothSucceedHandler(transactionId: "txn_replacement")
-        for surface in surfaces {
-            coordinator.prefetch(
-                paywallSession: testSession, priceIds: [priceId],
-                paddleClientToken: "live_xyz", iosBundleId: nil, surface: surface
-            )
-            guard case let .ready(bandit, _) = await coordinator.awaitOutcome(
-                sessionId: testSessionId, priceId: priceId, surface: surface
-            ) else { return XCTFail("Expected a replacement bootstrap") }
-            XCTAssertEqual(bandit.transactionId, "txn_replacement")
-        }
-        XCTAssertEqual(MockURLProtocol.capturedRequests.count, originalRequestCount + 4)
-        XCTAssertFalse(coordinator.retireHandedOffBootstraps(
-            sessionId: testSessionId, primaryTransactions: transactions, secondTryTransactions: transactions
-        ))
-        for surface in surfaces {
-            guard case let .ready(bandit, _) = await coordinator.awaitOutcome(
-                sessionId: testSessionId, priceId: priceId, surface: surface
-            ) else { return XCTFail("Expected the replacement bootstrap to remain cached") }
-            XCTAssertEqual(bandit.transactionId, "txn_replacement")
-        }
-    }
-
     // MARK: - Bootstrap encoding for ctx
 
     func testTransactionIdsByPriceReadsOnlyNonBlankBanditIds() {

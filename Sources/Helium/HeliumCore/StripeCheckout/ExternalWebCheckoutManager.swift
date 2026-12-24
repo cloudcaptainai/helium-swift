@@ -181,7 +181,6 @@ public class ExternalWebCheckoutManager: NSObject {
                     paywallTraits: paywallTraits
                 )
             }
-            PaddleCheckoutPrefetchCoordinator.shared.startPrefetchIfReady(paywallSession: paywallSession)
 
             let awaitStart = Date()
             let outcomes = await PaddleCheckoutPrefetchCoordinator.shared.collectPrefetchOutcomes(
@@ -418,11 +417,6 @@ public class ExternalWebCheckoutManager: NSObject {
                 from: secondTryContext?["paddleBootstraps"] as? [String: Any]
             )
             let handedOffIds = Set(primaryTransactions.values).union(secondTryTransactions.values).sorted()
-            guard PaddleCheckoutPrefetchCoordinator.shared.retireHandedOffBootstraps(
-                sessionId: paywallSession.sessionId,
-                primaryTransactions: primaryTransactions,
-                secondTryTransactions: secondTryTransactions
-            ) else { return .cancelled }
             registerContinuedTokens(paddleTransactionIds: handedOffIds)
         }
 

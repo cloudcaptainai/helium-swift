@@ -213,6 +213,22 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testRegistrationRetriesUnauthorizedRequestAfterRestart() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            stubStatus(401)
+            let token = try XCTUnwrap(ExternalPurchaseTokens(acquisition: makeToken(), services: nil).decoded.first)
+            let task = try XCTUnwrap(register(token, with: registrar).first)
+            await task.value
+
+            stubStatus(200)
+            let retry = try XCTUnwrap(makeRegistrar().retryPendingRegistrations())
+            await retry.value
+            XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
+            XCTAssertNil(makeRegistrar().retryPendingRegistrations())
+        }
+    }
+
+    @MainActor
     func testRegistrationDropsRejectedRequestsAndSkipsEmptyAttempts() async throws {
         try await withRegistrar { registrar, makeRegistrar in
             stubStatus(422)
@@ -226,6 +242,12 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             let task = try XCTUnwrap(register(token, with: registrar).first)
             await task.value
             XCTAssertEqual(MockURLProtocol.capturedRequests.count, 1)
+            XCTAssertNil(makeRegistrar().retryPendingRegistrations())
+
+            stubStatus(400)
+            let badRequest = try XCTUnwrap(register(token, with: registrar).first)
+            await badRequest.value
+            XCTAssertEqual(MockURLProtocol.capturedRequests.count, 2)
             XCTAssertNil(makeRegistrar().retryPendingRegistrations())
         }
     }

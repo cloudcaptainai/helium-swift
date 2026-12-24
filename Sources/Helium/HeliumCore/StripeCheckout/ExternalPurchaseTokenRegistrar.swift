@@ -191,7 +191,7 @@ final class ExternalPurchaseTokenRegistrar {
                 let body = registration.requestBody(apiKey: apiKey, registrationToken: registrationToken)
                 try await self.client.post("apple/external-purchase-tokens", body: body, baseURL: baseURL)
             } catch HeliumPaymentAPIError.serverError(let statusCode, _)
-                where (400..<500).contains(statusCode) && statusCode != 408 && statusCode != 429 {
+                where statusCode == 400 || statusCode == 422 {
                 // A retry cannot fix a rejected registration.
             } catch {
                 return

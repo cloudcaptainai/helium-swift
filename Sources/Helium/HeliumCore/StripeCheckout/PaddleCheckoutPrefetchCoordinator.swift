@@ -238,29 +238,10 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     func cancelForSession(sessionId: String) {
         for key in Array(cache.keys) where key.sessionId == sessionId {
-            retire(key)
+            cache.removeValue(forKey: key)?.cancel()
+            completed.removeValue(forKey: key)
+            generations.removeValue(forKey: key)
         }
-    }
-
-    func retireHandedOffBootstraps(
-        sessionId: String, primaryTransactions: [String: String], secondTryTransactions: [String: String]
-    ) -> Bool {
-        let entries = primaryTransactions.map { (CacheKey(sessionId: sessionId, priceId: $0.key, surface: .primary), $0.value) }
-            + secondTryTransactions.map { (CacheKey(sessionId: sessionId, priceId: $0.key, surface: .secondTry), $0.value) }
-        guard entries.allSatisfy({ key, transactionId in
-            guard case .ready(let bandit, _) = completed[key] else { return false }
-            return bandit.transactionId.trimmingCharacters(in: .whitespacesAndNewlines) == transactionId
-        }) else { return false }
-        for (key, _) in entries {
-            retire(key)
-        }
-        return true
-    }
-
-    private func retire(_ key: CacheKey) {
-        cache.removeValue(forKey: key)?.cancel()
-        completed.removeValue(forKey: key)
-        generations.removeValue(forKey: key)
     }
 
     func completedOutcomes(sessionId: String, priceIds: [String]) -> [String: PaddlePrefetchOutcome] {
