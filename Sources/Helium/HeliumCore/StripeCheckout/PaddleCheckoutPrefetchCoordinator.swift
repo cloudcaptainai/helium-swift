@@ -346,11 +346,15 @@ final class PaddleCheckoutPrefetchCoordinator {
 
         let trimmedPaddleResponse = trimPaddleCheckoutResponse(rawBody: paddle.rawBody)
 
-        return [
+        var bootstrap: [String: Any] = [
             "banditResponse": banditDict,
             "paddleCheckoutResponse": trimmedPaddleResponse,
             "sandbox": paddle.sandbox,
         ]
+        if let paddleCheckoutContext = paddle.paddleCheckoutContext, !paddleCheckoutContext.isEmpty {
+            bootstrap["paddleCheckoutContext"] = paddleCheckoutContext
+        }
+        return bootstrap
     }
 
     /// Allow-list trim of the Paddle BFF response. On parse failure

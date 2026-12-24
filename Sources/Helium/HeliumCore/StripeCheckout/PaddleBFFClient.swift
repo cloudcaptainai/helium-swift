@@ -15,12 +15,20 @@ public struct PaddleTransactionCheckoutResult {
     public let rawBody: Data
     public let checkoutId: String
     public let transactionId: String
+    let paddleCheckoutContext: String?
     public let sandbox: Bool
 
-    init(rawBody: Data, checkoutId: String, transactionId: String, sandbox: Bool = false) {
+    init(
+        rawBody: Data,
+        checkoutId: String,
+        transactionId: String,
+        paddleCheckoutContext: String? = nil,
+        sandbox: Bool = false
+    ) {
         self.rawBody = rawBody
         self.checkoutId = checkoutId
         self.transactionId = transactionId
+        self.paddleCheckoutContext = paddleCheckoutContext
         self.sandbox = sandbox
     }
 }
@@ -72,9 +80,10 @@ final class PaddleBFFClient {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await urlSession.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let httpResponse = response as? HTTPURLResponse
 
-        guard 200..<300 ~= statusCode else {
+        guard let httpResponse, 200..<300 ~= httpResponse.statusCode else {
+            let statusCode = httpResponse?.statusCode ?? 0
             let raw = String(data: data, encoding: .utf8) ?? ""
             throw PaddleBFFError.requestFailed(statusCode: statusCode, rawBody: raw)
         }
@@ -84,6 +93,7 @@ final class PaddleBFFClient {
             rawBody: data,
             checkoutId: envelope.data.id,
             transactionId: envelope.data.transactionId,
+            paddleCheckoutContext: httpResponse.value(forHTTPHeaderField: "Paddle-Checkout-Context"),
             sandbox: Self.isSandboxClientToken(paddleClientToken)
         )
     }

@@ -242,7 +242,7 @@ class HeliumAnalyticsManager {
 
                 // Flush immediately for critical events to minimize event loss
                 switch event {
-                case is PaywallOpenEvent, is PurchaseSucceededEvent:
+                case is PaywallOpenEvent, is PurchaseSucceededEvent, is PurchaseFailedEvent:
                     analytics.flush()
                 case let closeEvent as PaywallCloseEvent:
                     if !closeEvent.isSecondTry {
