@@ -174,6 +174,11 @@ public class ExternalWebCheckoutManager: NSObject {
             )
             let priceIdsToAwait = Array(Set(allPriceIds + [tappedPriceId]))
 
+            PaddleCheckoutPrefetchCoordinator.shared.retryFailedPrefetches(
+                paywallSession: paywallSession,
+                compositeKeys: offeredProductKeys,
+                paywallTraits: paywallTraits
+            )
             if a2wEnabled {
                 PaddleCheckoutPrefetchCoordinator.shared.prefetch(
                     paywallSession: paywallSession,
@@ -223,17 +228,13 @@ public class ExternalWebCheckoutManager: NSObject {
             }
 
             // Every offered product must be in a renderable state, and a failed
-            // prefetch for the tapped product always blocks checkout.
-            var notReadyPriceIds = allPriceIds.filter { priceId in
-                switch outcomes[priceId] ?? .notStarted {
-                case .ready, .alreadyEntitled: return false
-                case .failed, .notStarted: return true
-                }
-            }
-            if !allPriceIds.contains(tappedPriceId),
-               case .failed = outcomes[tappedPriceId] {
-                notReadyPriceIds.append(tappedPriceId)
-            }
+            // prefetch for the tapped product blocks checkout (excluding await timeouts
+            // for prices outside the offered list).
+            let notReadyPriceIds = Self.notReadyPriceIds(
+                allPriceIds: allPriceIds,
+                tappedPriceId: tappedPriceId,
+                outcomes: outcomes
+            )
             if !notReadyPriceIds.isEmpty {
                 let failureReason = Self.prefetchFailureReason(
                     in: outcomes,
@@ -493,6 +494,25 @@ public class ExternalWebCheckoutManager: NSObject {
         throw WebCheckoutError.nonUSBuyerBlocked(countryCode: blocked.countryCode)
     }
 
+    static func notReadyPriceIds(
+        allPriceIds: [String],
+        tappedPriceId: String,
+        outcomes: [String: PaddlePrefetchOutcome]
+    ) -> [String] {
+        var notReady = allPriceIds.filter { priceId in
+            switch outcomes[priceId] ?? .notStarted {
+            case .ready, .alreadyEntitled: return false
+            case .failed, .notStarted: return true
+            }
+        }
+        if !allPriceIds.contains(tappedPriceId),
+           case .failed(let error) = outcomes[tappedPriceId],
+           !(error is PaddlePrefetchAwaitTimeout) {
+            notReady.append(tappedPriceId)
+        }
+        return notReady
+    }
+
     static func prefetchFailureReason(
         in outcomes: [String: PaddlePrefetchOutcome],
         tappedPriceId: String,
@@ -508,7 +528,7 @@ public class ExternalWebCheckoutManager: NSObject {
             if case .failed(let error) = outcomes[priceId] {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 if !message.isEmpty {
-                    return message
+                    return truncatedForObservability(message)
                 }
             }
         }

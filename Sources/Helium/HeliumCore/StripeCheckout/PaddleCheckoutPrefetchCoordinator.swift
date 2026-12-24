@@ -109,7 +109,8 @@ final class PaddleCheckoutPrefetchCoordinator {
 
     // MARK: - Primitives
 
-    /// Re-calling for the same `(sessionId, priceId)` is a no-op.
+    /// Re-calling for the same `(sessionId, priceId)` is a no-op unless the
+    /// previous attempt completed with a retryable failure.
     func prefetch(
         paywallSession: PaywallSession,
         priceIds: [String],
@@ -133,13 +134,20 @@ final class PaddleCheckoutPrefetchCoordinator {
         var startedPriceIds: [String] = []
         for priceId in priceIds {
             let key = CacheKey(sessionId: sessionId, priceId: priceId, surface: surface)
-            if cache[key] != nil { continue }
+            if cache[key] != nil {
+                if case .failed(let error) = completed[key], Self.isRetryableFailure(error) {
+                    cache.removeValue(forKey: key)
+                    completed.removeValue(forKey: key)
+                } else {
+                    continue
+                }
+            }
 
             let bandit = banditClient
             let bff = bffClient
             let discountId = discountIdByPriceId[priceId]
             let generation = UUID()
-            if surface == .secondTry { generations[key] = generation }
+            generations[key] = generation
 
             let task = Task.detached(priority: .userInitiated) { [weak self] in
                 let outcome = await Self.runPrefetchChain(
@@ -157,11 +165,9 @@ final class PaddleCheckoutPrefetchCoordinator {
                     scope: scope,
                     isSecondTry: surface == .secondTry
                 )
-                if surface == .secondTry {
-                    await MainActor.run {
-                        guard let self, self.generations[key] == generation else { return }
-                        self.completed[key] = outcome
-                    }
+                await MainActor.run {
+                    guard let self, self.generations[key] == generation else { return }
+                    self.completed[key] = outcome
                 }
                 return outcome
             }
@@ -174,6 +180,52 @@ final class PaddleCheckoutPrefetchCoordinator {
                 scope: scope
             )
         }
+    }
+
+    func retryFailedPrefetches(
+        paywallSession: PaywallSession,
+        compositeKeys: [String],
+        surface: PaddlePrefetchSurface = .primary,
+        paywallTraits: HeliumUserTraits? = nil
+    ) {
+        let retryableKeys = compositeKeys.filter { compositeKey in
+            guard let priceId = Self.extractPriceId(from: compositeKey) else { return false }
+            let key = CacheKey(sessionId: paywallSession.sessionId, priceId: priceId, surface: surface)
+            if case .failed(let error) = completed[key] {
+                return Self.isRetryableFailure(error)
+            }
+            return false
+        }
+        guard !retryableKeys.isEmpty else { return }
+        prefetch(
+            paywallSession: paywallSession,
+            compositeKeys: retryableKeys,
+            surface: surface,
+            paywallTraits: paywallTraits
+        )
+    }
+
+    nonisolated static func isRetryableFailure(_ error: Error) -> Bool {
+        if error is PaddleCaliforniaBlocked || error is PaddleNonUSBuyerBlocked {
+            return false
+        }
+        if let apiError = error as? HeliumPaymentAPIError {
+            switch apiError {
+            case .serverError(let statusCode, _):
+                return !(400...499).contains(statusCode)
+            case .invalidEndpoint, .notInitialized:
+                return false
+            case .checkoutSessionNotCompleted:
+                return true
+            }
+        }
+        if let bffError = error as? PaddleBFFError {
+            switch bffError {
+            case .requestFailed(let statusCode, _):
+                return !(400...499).contains(statusCode)
+            }
+        }
+        return true
     }
 
     static let defaultAwaitTimeoutSeconds: TimeInterval = 3.0
