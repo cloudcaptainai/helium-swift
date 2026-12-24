@@ -97,6 +97,61 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testForegroundRetryDuringPassResendsEarlierFailureAfterLaterSuccess() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            stubStatus(503)
+            let tokens = ExternalPurchaseTokens(
+                acquisition: makeToken(),
+                services: makeToken(externalPurchaseId: "3A4E8215-B624-49C0-B7E4-87D03B3EB06E")
+            ).decoded
+            let uploads = registrar.register(
+                tokens, bundleId: "com.example.app", environment: "sandbox", userId: "user",
+                persistentId: "persistent", paywallSessionId: nil, apiKey: "test_sdk_api_key"
+            )
+            XCTAssertEqual(uploads.count, 2)
+            for upload in uploads { await upload.value }
+            MockURLProtocol.reset()
+
+            let servicesInFlight = expectation(description: "Services retry reached the server")
+            let releaseServices = DispatchSemaphore(value: 0)
+            let acquisitionSucceeded = expectation(description: "Acquisition succeeded in the follow-up pass")
+            var outcomes: [String] = []
+            HeliumObservabilityManager.shared.unitTestTrackObserver = {
+                guard let event = $0 as? ExternalPurchaseTokenRegistrationCompleted else { return }
+                outcomes.append("\(event.tokenType.rawValue):\(event.outcome.rawValue)")
+                if event.tokenType == .acquisition && event.outcome == .succeeded {
+                    acquisitionSucceeded.fulfill()
+                }
+            }
+            defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                let tokenType = try XCTUnwrap(body["tokenType"] as? String)
+                let status = tokenType == "ACQUISITION" && MockURLProtocol.capturedRequests.count == 1 ? 503 : 204
+                if tokenType == "SERVICES" {
+                    servicesInFlight.fulfill()
+                    XCTAssertEqual(releaseServices.wait(timeout: .now() + 5), .success)
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: status, httpVersion: nil, headerFields: nil
+                ))
+                return (response, Data())
+            }
+
+            let restarted = makeRegistrar()
+            let pass = try XCTUnwrap(restarted.retryPendingRegistrations())
+            await fulfillment(of: [servicesInFlight], timeout: 5)
+            XCTAssertEqual(outcomes, ["ACQUISITION:queued_retry"])
+            restarted.retryPendingRegistrations()
+            releaseServices.signal()
+            await pass.value
+            await fulfillment(of: [acquisitionSucceeded], timeout: 5)
+            XCTAssertEqual(outcomes, ["ACQUISITION:queued_retry", "SERVICES:succeeded", "ACQUISITION:succeeded"])
+        }
+    }
+
+    @MainActor
     func testDuplicateRegistrationSendsMergedIdsAfterInFlightSuccess() async throws {
         try await withRegistrar { registrar, _ in
             let updated = expectation(description: "Merged registration sent")
@@ -296,7 +351,8 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
         }
     }
 
-    private func makeToken() -> String {
+    private func makeToken(externalPurchaseId: String? = nil) -> String {
+        let externalPurchaseId = externalPurchaseId ?? self.externalPurchaseId
         let payload = #"{"externalPurchaseId":"\#(externalPurchaseId)","tokenCreationDate":1760000000000,"signature":"???"}"#
         return Data(payload.utf8).base64EncodedString()
     }

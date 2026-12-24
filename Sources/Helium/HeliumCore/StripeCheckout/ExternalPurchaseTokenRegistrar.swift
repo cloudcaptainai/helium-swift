@@ -151,7 +151,7 @@ final class ExternalPurchaseTokenRegistrar {
             }
         }
         if let retryTask {
-            if !recordInFlight { retryPassRequested = true }
+            if !scopedRegistrations.isEmpty { retryPassRequested = true }
             return retryTask
         }
         let registrations = scopedRegistrations.filter { !inFlight.contains($0.key) }
