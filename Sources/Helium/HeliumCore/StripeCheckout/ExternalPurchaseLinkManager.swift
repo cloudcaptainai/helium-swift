@@ -57,6 +57,13 @@ struct DecodedExternalPurchaseToken: Sendable {
 struct ExternalPurchaseTokenClaims: Decodable, Equatable, Sendable {
     let externalPurchaseId: String
     let tokenCreationDate: Int64?
+    let tokenExpirationDate: Int64?
+
+    init(externalPurchaseId: String, tokenCreationDate: Int64?, tokenExpirationDate: Int64? = nil) {
+        self.externalPurchaseId = externalPurchaseId
+        self.tokenCreationDate = tokenCreationDate
+        self.tokenExpirationDate = tokenExpirationDate
+    }
 
     static func decode(_ token: String) -> Self? {
         var base64 = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,7 +78,7 @@ struct ExternalPurchaseTokenClaims: Decodable, Equatable, Sendable {
               let claims = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
         let id = claims.externalPurchaseId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return nil }
-        return Self(externalPurchaseId: id, tokenCreationDate: claims.tokenCreationDate)
+        return Self(externalPurchaseId: id, tokenCreationDate: claims.tokenCreationDate, tokenExpirationDate: claims.tokenExpirationDate)
     }
 }
 
@@ -167,7 +174,7 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         "PL", "PT", "RO", "SK", "SI", "ES", "SE",
     ]
 
-    static let defaultTokenFetchTimeoutMs: UInt64 = 3_000
+    static let defaultTokenFetchTimeoutMs: UInt64 = 1_000
 
     private let provider: ExternalPurchaseCustomLinkProviding
     private let storeCountryCodeProvider: @Sendable () async -> String?
@@ -285,13 +292,16 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     /// a bounded timeout so a StoreKit stall never prevents checkout from opening.
     /// A nil token for either type is expected once its active period expires.
     @discardableResult
-    private func fetchTokens() async -> ExternalPurchaseTokenFetchResult {
+    @MainActor
+    private func fetchTokens(onTokenFetched: TokenFetchCompletion?) async -> ExternalPurchaseTokenFetchResult {
         let timeoutMs = tokenFetchTimeoutMs
-        async let acquisitionResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) { [self] in
-            await self.fetchSingleToken(type: ExternalPurchaseTokenType.acquisition.rawValue)
+        let acquisitionTask = beginTokenFetch(.acquisition, completion: onTokenFetched)
+        let servicesTask = beginTokenFetch(.services, completion: onTokenFetched)
+        async let acquisitionResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) {
+            await acquisitionTask.value
         }
-        async let servicesResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) { [self] in
-            await self.fetchSingleToken(type: ExternalPurchaseTokenType.services.rawValue)
+        async let servicesResult: String?? = withTimeoutAbandoningOperation(milliseconds: timeoutMs) {
+            await servicesTask.value
         }
         let (acqOutcome, svcOutcome) = await (acquisitionResult, servicesResult)
         let timedOut = (acqOutcome == nil) || (svcOutcome == nil)
@@ -308,21 +318,25 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         return ExternalPurchaseTokenFetchResult(tokens: tokens, timedOut: timedOut)
     }
 
-    private func fetchSingleToken(type tokenType: String) async -> String? {
-        do {
-            let value = try await provider.token(for: tokenType)
-            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !trimmed.isEmpty else {
+    typealias TokenFetchCompletion = @MainActor (ExternalPurchaseTokenType, Result<String?, Error>) -> Void
+
+    @MainActor
+    func beginTokenFetch(_ type: ExternalPurchaseTokenType, completion: TokenFetchCompletion?) -> Task<String?, Never> {
+        ExternalPurchaseRegistrationBackgroundTask().run {
+            do {
+                let token = try await self.provider.token(for: type.rawValue)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = token?.isEmpty == false ? token : nil
+                completion?(type, .success(value))
+                return value
+            } catch {
+                completion?(type, .failure(error))
+                HeliumLogger.log(
+                    .warn,
+                    category: .entitlements,
+                    "ExternalPurchaseCustomLink token(\(type.rawValue)) failed: \(error.localizedDescription)"
+                )
                 return nil
             }
-            return trimmed
-        } catch {
-            HeliumLogger.log(
-                .warn,
-                category: .entitlements,
-                "ExternalPurchaseCustomLink token(\(tokenType)) failed: \(error.localizedDescription)"
-            )
-            return nil
         }
     }
 
@@ -339,7 +353,8 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     func authorizeLinkOut(
         browserStyle: WebCheckoutBrowserStyle,
         storeCountryCodeOverride: String? = nil,
-        isSimulatedPreviewRun: Bool = false
+        isSimulatedPreviewRun: Bool = false,
+        onContinue: (@MainActor () -> TokenFetchCompletion?)? = nil
     ) async throws -> ExternalPurchaseLinkAuthorizationResult {
         let rawCountryCode: String?
         if let storeCountryCodeOverride {
@@ -383,7 +398,8 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
             return try await presentNoticeAndFetchTokens(
                 noticeStyle: ExternalPurchaseLinkNoticeStyle(browserStyle: effectiveStyle),
                 storeCountryCode: normalizedCountry,
-                storefrontUnknown: false
+                storefrontUnknown: false,
+                onContinue: onContinue
             )
         }
 
@@ -403,7 +419,8 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         return try await presentNoticeAndFetchTokens(
             noticeStyle: .browser,
             storeCountryCode: nil,
-            storefrontUnknown: true
+            storefrontUnknown: true,
+            onContinue: onContinue
         )
     }
 
@@ -411,7 +428,8 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
     private func presentNoticeAndFetchTokens(
         noticeStyle: ExternalPurchaseLinkNoticeStyle,
         storeCountryCode: String?,
-        storefrontUnknown: Bool
+        storefrontUnknown: Bool,
+        onContinue: (@MainActor () -> TokenFetchCompletion?)?
     ) async throws -> ExternalPurchaseLinkAuthorizationResult {
         let outcome: ExternalPurchaseNoticeOutcome
         do {
@@ -427,7 +445,7 @@ final class ExternalPurchaseLinkManager: @unchecked Sendable {
         case .cancelled:
             return .cancelled(storeCountryCode: storeCountryCode, storefrontUnknown: storefrontUnknown)
         case .continued:
-            let tokenResult = await fetchTokens()
+            let tokenResult = await fetchTokens(onTokenFetched: onContinue?())
             return .continued(
                 storeCountryCode: storeCountryCode,
                 tokens: tokenResult.tokens,

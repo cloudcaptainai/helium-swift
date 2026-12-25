@@ -217,7 +217,17 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
             tokenFetchTimeoutMs: 50
         )
 
-        let result = try await manager.authorizeLinkOut(browserStyle: .externalBrowser)
+        let lateServices = expectation(description: "Services returned after the checkout wait")
+        var servicesCompleted = false
+        let result = try await manager.authorizeLinkOut(browserStyle: .externalBrowser, onContinue: {
+            return { type, result in
+                guard type == .services else { return }
+                servicesCompleted = true
+                XCTAssertEqual(try? result.get(), "svc_stalled")
+                lateServices.fulfill()
+            }
+        })
+        XCTAssertFalse(servicesCompleted)
 
         XCTAssertEqual(
             result,
@@ -228,6 +238,7 @@ final class ExternalPurchaseLinkManagerTests: XCTestCase {
                 storefrontUnknown: false
             )
         )
+        await fulfillment(of: [lateServices], timeout: 3)
     }
 
     @MainActor
@@ -856,7 +867,7 @@ private final class EmptyWebEntitlementsSource: HeliumPaymentEntitlementsSource,
     override func purchasedHeliumProductIds() async -> Set<String> { [] }
 }
 
-private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProviding, @unchecked Sendable {
+final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProviding, @unchecked Sendable {
     let isAPIAvailable: Bool
     private let canPay: Bool
     private let eligible: Bool
@@ -921,7 +932,7 @@ private final class StubExternalPurchaseProvider: ExternalPurchaseCustomLinkProv
     func token(for tokenType: String) async throws -> String? {
         record("token(\(tokenType))")
         if let delayMs = tokenDelaysMs[tokenType] {
-            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            try await Task.sleep(nanoseconds: delayMs * 1_000_000)
         }
         if let error = failingTokenTypes[tokenType] {
             throw error
