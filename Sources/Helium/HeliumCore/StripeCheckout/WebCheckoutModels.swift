@@ -191,6 +191,7 @@ struct PortalSessionResponse: Decodable {
 struct UpdateCustomerMetadataResponse: Decodable {
     let customerId: String?
     let updated: Bool?
+    let subscriptionsSyncStatus: String?
     let requestId: String?
 }
 

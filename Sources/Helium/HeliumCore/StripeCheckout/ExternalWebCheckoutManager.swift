@@ -1318,21 +1318,32 @@ public class ExternalWebCheckoutManager: NSObject {
     // MARK: - API Calls
 
     /// Syncs customer metadata with the current user identity.
-    @discardableResult
-    func updateCustomerMetadata() async throws -> Bool {
+    func syncCustomerMetadataForCurrentUser() async throws -> String? {
+        guard HeliumIdentityManager.shared.getCustomUserId() != nil else { return nil }
+        guard provider.getCustomerId() != nil else {
+            await entitlementsSource.refreshEntitlements()
+            return nil
+        }
+        return try await updateCustomerMetadata().subscriptionsSyncStatus
+    }
+
+    func updateCustomerMetadata() async throws -> UpdateCustomerMetadataResponse {
         var body = try HeliumPaymentAPIClient.shared.baseRequestBody(provider: provider)
+        let sentUserId = body["userId"] as? String
         body["metadata"] = [
-            "userId": body["userId"] as? String ?? "",
+            "userId": sentUserId ?? "",
             "rcUserId": body["rcUserId"] as? String ?? "",
             "heliumPersistentId": body["heliumPersistentId"] as? String ?? "",
             "appTransactionId": body["appTransactionId"] as? String ?? ""
         ]
 
         let response: UpdateCustomerMetadataResponse = try await HeliumPaymentAPIClient.shared.post(provider.updateCustomerMetadataPath, body: body)
-        if let customerId = response.customerId, provider.getCustomerId() == nil {
+        if let customerId = response.customerId,
+           HeliumIdentityManager.shared.getResolvedUserId() == sentUserId,
+           provider.getCustomerId() == nil {
             provider.setCustomerId(customerId)
         }
-        return response.updated ?? false
+        return response
     }
 
     /// Creates a Customer Portal session and returns the portal URL.
