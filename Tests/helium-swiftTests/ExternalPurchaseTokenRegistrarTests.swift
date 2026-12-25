@@ -45,7 +45,7 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             }
             let manager = ExternalPurchaseLinkManager(
                 provider: StubExternalPurchaseProvider(
-                    tokensByType: ["SERVICES": makeToken()], tokenDelaysMs: ["SERVICES": 500]
+                    eligible: true, tokensByType: ["SERVICES": makeToken()], tokenDelaysMs: ["SERVICES": 500]
                 ),
                 storeCountryCodeProvider: { "DE" },
                 tokenFetchTimeoutMs: 50
@@ -63,16 +63,18 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
-    func testPersistedFetchRecoversOnlyForOriginalScopeAndLinksOnlyTokensThatCoverCheckout() async throws {
+    func testRecoveryLinksTokenMintedAfterCheckoutUnlessExpiredAtCheckout() async throws {
         try await withRegistrar { registrar, makeRegistrar in
             _ = recordPendingFetch(with: registrar)
             let now = Int64(Date().timeIntervalSince1970 * 1_000)
-            let covering = makeRecoveryToken(creation: now - 60_000, expiration: now + 60_000)
-            let newer = makeRecoveryToken(
+            let mintedAfterCheckout = makeRecoveryToken(creation: now + 10_000, expiration: now + 60_000)
+            let expiredAtCheckout = makeRecoveryToken(
                 externalPurchaseId: "274B8A00-BCBD-4F9A-8C9E-613F2945BB34",
-                creation: now + 10_000, expiration: now + 60_000
+                creation: now - 60_000, expiration: now - 10_000
             )
-            let provider = StubExternalPurchaseProvider(tokensByType: ["ACQUISITION": covering, "SERVICES": newer])
+            let provider = StubExternalPurchaseProvider(
+                eligible: true, tokensByType: ["ACQUISITION": mintedAfterCheckout, "SERVICES": expiredAtCheckout]
+            )
             let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
             let registered = expectation(description: "Both recovered tokens registered")
             registered.expectedFulfillmentCount = 2
@@ -80,6 +82,7 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
                 if body["tokenType"] as? String == "ACQUISITION" {
                     XCTAssertEqual(body["paddleTransactionIds"] as? [String], ["txn_original"])
+                    XCTAssertEqual(body["paywallSessionId"] as? String, "original-session")
                 } else {
                     XCTAssertNil(body["paddleTransactionIds"])
                     XCTAssertNil(body["paywallSessionId"])
@@ -110,7 +113,7 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
             let finish = recordPendingFetch(with: registrar)
             finish(.acquisition, .success(nil))
             finish(.services, .failure(URLError(.notConnectedToInternet)))
-            let provider = StubExternalPurchaseProvider()
+            let provider = StubExternalPurchaseProvider(eligible: true)
             let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
             let tasks = makeRegistrar().recoverPendingTokenFetches(using: manager)
             XCTAssertEqual(tasks.count, 1)

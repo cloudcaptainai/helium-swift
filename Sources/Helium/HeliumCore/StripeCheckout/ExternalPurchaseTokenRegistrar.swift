@@ -157,9 +157,8 @@ final class ExternalPurchaseTokenRegistrar {
         let fetch = pendingFetches[index]
         if let rawToken, let claims = ExternalPurchaseTokenClaims.decode(rawToken) {
             let checkoutMillis = fetch.createdAt.timeIntervalSince1970 * 1_000
-            let coversCheckout = claims.tokenCreationDate.map { Double($0) <= checkoutMillis } == true
-                && claims.tokenExpirationDate.map { Double($0) > checkoutMillis } == true
-            let linkToCheckout = !recovered || coversCheckout
+            let expiredAtCheckout = claims.tokenExpirationDate.map { Double($0) <= checkoutMillis } ?? false
+            let linkToCheckout = !recovered || !expiredAtCheckout
             register(
                 [DecodedExternalPurchaseToken(type: type, token: rawToken, claims: claims)],
                 bundleId: fetch.bundleId, environment: fetch.environment, userId: fetch.userId,
