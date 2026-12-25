@@ -108,6 +108,38 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testRecoveryCoalescesEachTokenTypeAndRegistersAllRetainedTransactions() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            for index in 0..<22 {
+                _ = recordPendingFetch(with: registrar, transactionId: "txn_\(index)")
+            }
+
+            let retainedIds = (2..<22).map { "txn_\($0)" }
+            let registered = expectation(description: "Recovered token links all retained transactions")
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                let transactionIds = try XCTUnwrap(body["paddleTransactionIds"] as? [String])
+                XCTAssertTrue(Set(transactionIds).isSubset(of: Set(retainedIds)))
+                if transactionIds == retainedIds { registered.fulfill() }
+                return (try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: 204, httpVersion: nil, headerFields: nil
+                )), Data())
+            }
+
+            let provider = StubExternalPurchaseProvider(eligible: true, tokensByType: ["ACQUISITION": makeToken()])
+            let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
+            let relaunched = makeRegistrar()
+            let tasks = relaunched.recoverPendingTokenFetches(using: manager)
+            XCTAssertEqual(tasks.count, 2)
+            XCTAssertTrue(relaunched.recoverPendingTokenFetches(using: manager).isEmpty)
+            for task in tasks { await task.value }
+            XCTAssertEqual(provider.recordedCalls.sorted(), ["token(ACQUISITION)", "token(SERVICES)"])
+            XCTAssertTrue(makeRegistrar().recoverPendingTokenFetches(using: manager).isEmpty)
+            await fulfillment(of: [registered], timeout: 3)
+        }
+    }
+
+    @MainActor
     func testEmptyResultClearsTypeAndErrorKeepsOnlyUnresolvedTypeForRecovery() async throws {
         try await withRegistrar { registrar, makeRegistrar in
             let finish = recordPendingFetch(with: registrar)
@@ -125,10 +157,13 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
-    private func recordPendingFetch(with registrar: ExternalPurchaseTokenRegistrar) -> ExternalPurchaseLinkManager.TokenFetchCompletion {
+    private func recordPendingFetch(
+        with registrar: ExternalPurchaseTokenRegistrar,
+        transactionId: String = "txn_original"
+    ) -> ExternalPurchaseLinkManager.TokenFetchCompletion {
         registrar.recordPendingTokenFetch(
             bundleId: "com.example.app", environment: "sandbox", userId: "user", persistentId: "persistent",
-            paywallSessionId: "original-session", paddleTransactionIds: ["txn_original"], apiKey: "test_sdk_api_key"
+            paywallSessionId: "original-session", paddleTransactionIds: [transactionId], apiKey: "test_sdk_api_key"
         )
     }
 

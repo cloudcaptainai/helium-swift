@@ -50,6 +50,7 @@ final class ExternalPurchaseTokenRegistrar {
     private static let maximumPendingCount = 50
     private static let pendingFetchStorageKey = "heliumPendingExternalPurchaseTokenFetches"
     private static let pendingFetchLifetime: TimeInterval = 30 * 24 * 60 * 60
+    private static let maximumPendingFetchCount = 20
 
     private struct PendingExternalPurchaseTokenFetch: Codable {
         let id: UUID
@@ -69,6 +70,7 @@ final class ExternalPurchaseTokenRegistrar {
     private var pending: [Registration]
     private var pendingFetches: [PendingExternalPurchaseTokenFetch]
     private var activeFetchTypes: [UUID: Set<ExternalPurchaseTokenType>] = [:]
+    private var recoveringFetchTypes: Set<ExternalPurchaseTokenType> = []
     private var inFlight: Set<String> = []
     private var retryRequested: Set<String> = []
     private var retryPassRequested = false
@@ -119,6 +121,9 @@ final class ExternalPurchaseTokenRegistrar {
             bundleId: bundleId, environment: environment, userId: userId, persistentId: persistentId,
             paywallSessionId: paywallSessionId, paddleTransactionIds: paddleTransactionIds, remainingTypes: types
         ))
+        if pendingFetches.count > Self.maximumPendingFetchCount {
+            pendingFetches.removeFirst(pendingFetches.count - Self.maximumPendingFetchCount)
+        }
         persistPendingFetches()
         activeFetchTypes[id] = Set(types)
         return { [self] type, result in
@@ -134,13 +139,18 @@ final class ExternalPurchaseTokenRegistrar {
         guard canRetry(apiKey: apiKey, baseURL: baseURL) else { return [] }
         let scope = Self.scope(apiKey: apiKey, baseURL: baseURL)
         var tasks: [Task<String?, Never>] = []
-        for fetch in pendingFetches where fetch.scope == scope {
-            for type in fetch.remainingTypes where activeFetchTypes[fetch.id]?.contains(type) != true {
-                activeFetchTypes[fetch.id, default: []].insert(type)
-                tasks.append(manager.beginTokenFetch(type) { [self] type, result in
-                    finishTokenFetch(id: fetch.id, type: type, result: result, apiKey: apiKey, baseURL: baseURL, recovered: true)
-                })
-            }
+        for type in [ExternalPurchaseTokenType.acquisition, .services] where !recoveringFetchTypes.contains(type) {
+            let ids = pendingFetches.filter {
+                $0.scope == scope && $0.remainingTypes.contains(type) && activeFetchTypes[$0.id]?.contains(type) != true
+            }.map(\.id)
+            guard !ids.isEmpty else { continue }
+            recoveringFetchTypes.insert(type)
+            tasks.append(manager.beginTokenFetch(type) { [self] type, result in
+                recoveringFetchTypes.remove(type)
+                for id in ids {
+                    finishTokenFetch(id: id, type: type, result: result, apiKey: apiKey, baseURL: baseURL, recovered: true)
+                }
+            })
         }
         return tasks
     }
