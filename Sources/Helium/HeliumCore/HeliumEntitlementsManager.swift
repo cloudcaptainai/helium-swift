@@ -36,6 +36,30 @@ actor HeliumEntitlementsManager {
     nonisolated let paddleEntitlementsSource = PaddleEntitlementsSource()
     nonisolated let stripeEntitlementsSource = StripeEntitlementsSource()
 
+    nonisolated var enabledWebEntitlementsSources: [HeliumPaymentEntitlementsSource] {
+        let processors = Helium.config.webCheckoutProcessors
+        var sources: [HeliumPaymentEntitlementsSource] = []
+        if processors.contains(.paddle) {
+            sources.append(paddleEntitlementsSource)
+        }
+        if processors.contains(.stripe) {
+            sources.append(stripeEntitlementsSource)
+        }
+        return sources
+    }
+
+    private nonisolated func refreshEnabledWebEntitlementsIfMissing() async {
+        for source in enabledWebEntitlementsSources {
+            guard Helium.config.webCheckoutEnabled, Helium.shared.isInitialized() else { return }
+            await source.configureAndRefreshIfMissing()
+        }
+    }
+
+    nonisolated func clearWebEntitlements() {
+        paddleEntitlementsSource.clearEntitlements()
+        stripeEntitlementsSource.clearEntitlements()
+    }
+
     private var labeledThirdPartySources: [(label: EntitledProductSource, source: ThirdPartyEntitlementsSource)] {
         var sources: [(EntitledProductSource, ThirdPartyEntitlementsSource)] = []
         if let thirdParty = Helium.config.thirdPartyEntitlementsSource {
@@ -204,10 +228,12 @@ actor HeliumEntitlementsManager {
     
     private var isConfigured = false
     /// Configures the entitlements manager by starting the transaction listener
-    /// and performing an initial load of entitlements.
-    /// Call this method once during app initialization.
+    /// and loading entitlements during initialization.
     func configure() async {
-        guard !isConfigured else { return }
+        guard !isConfigured else {
+            Task { await refreshEnabledWebEntitlementsIfMissing() }
+            return
+        }
         isConfigured = true
         // Load persisted entitlements first for immediate availability
         loadPersistedEntitlements()
@@ -215,10 +241,17 @@ actor HeliumEntitlementsManager {
         await loadEntitlementsIfNeeded()
 
         let processors = Helium.config.webCheckoutProcessors
-        if processors.contains(.paddle) || HeliumIdentityManager.shared.getPaddleCustomerId() != nil {
+        let enabledSources = enabledWebEntitlementsSources
+        for source in enabledSources {
+            source.configure(refresh: false)
+        }
+        if !enabledSources.isEmpty {
+            Task { await refreshEnabledWebEntitlementsIfMissing() }
+        }
+        if !processors.contains(.paddle), HeliumIdentityManager.shared.getPaddleCustomerId() != nil {
             paddleEntitlementsSource.configure()
         }
-        if processors.contains(.stripe) || HeliumIdentityManager.shared.getStripeCustomerId() != nil {
+        if !processors.contains(.stripe), HeliumIdentityManager.shared.getStripeCustomerId() != nil {
             stripeEntitlementsSource.configure()
         }
 

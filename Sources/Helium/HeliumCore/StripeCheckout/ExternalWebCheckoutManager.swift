@@ -775,6 +775,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 ctx[key] = stringValue
             }
         }
+        ctx["hasCustomUserId"] = baseBody["hasCustomUserId"] as? Bool
 
         let ctxData = try JSONSerialization.data(withJSONObject: ctx)
 
