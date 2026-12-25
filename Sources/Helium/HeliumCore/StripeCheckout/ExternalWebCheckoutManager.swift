@@ -265,6 +265,8 @@ public class ExternalWebCheckoutManager: NSObject {
         var didContinue = false
         let checkoutApiKey = Helium.lastApiKeyUsed
         let checkoutAPIBaseURL = HeliumPaymentAPIClient.shared.heliumBaseURL
+        let checkoutUserId = HeliumIdentityManager.shared.getResolvedUserId()
+        let checkoutPersistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
 
         if provider.kind == .paddle {
             let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
@@ -288,8 +290,8 @@ public class ExternalWebCheckoutManager: NSObject {
                         return ExternalPurchaseTokenRegistrar.shared.recordPendingTokenFetch(
                             bundleId: bundleId,
                             environment: AppReceiptsHelper.shared.environment == .production ? "production" : "sandbox",
-                            userId: HeliumIdentityManager.shared.getResolvedUserId(),
-                            persistentId: HeliumIdentityManager.shared.getHeliumPersistentId(),
+                            userId: checkoutUserId,
+                            persistentId: checkoutPersistentId,
                             paywallSessionId: paywallSession.sessionId,
                             paddleTransactionIds: Set(primary.values).union(child.values).sorted(),
                             apiKey: checkoutApiKey
