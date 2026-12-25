@@ -258,32 +258,45 @@ public class ExternalWebCheckoutManager: NSObject {
         let effectiveBrowserStyle: WebCheckoutBrowserStyle
         let resolvedStoreCountryCode: String?
         let appleExternalPurchaseIds: [String: String]
-        var continuedTokens: [DecodedExternalPurchaseToken]?
-        func registerContinuedTokens(paddleTransactionIds: [String]? = nil) {
-            guard let tokens = continuedTokens else { return }
-            continuedTokens = nil
-            guard !tokens.isEmpty,
-                  let bundleId = Bundle.main.bundleIdentifier,
-                  let apiKey = Helium.lastApiKeyUsed else { return }
-            ExternalPurchaseTokenRegistrar.shared.register(
-                tokens,
-                bundleId: bundleId,
-                environment: AppReceiptsHelper.shared.environment == .production ? "production" : "sandbox",
-                userId: HeliumIdentityManager.shared.getResolvedUserId(),
-                persistentId: HeliumIdentityManager.shared.getHeliumPersistentId(),
-                paywallSessionId: paywallSession.sessionId,
-                paddleTransactionIds: paddleTransactionIds,
-                apiKey: apiKey
-            )
-        }
-        defer { registerContinuedTokens() }
+        var appleExternalPurchaseTokenPending = false
+        let analyticsData = try JSONEncoder().encode(loggedEvent)
+        let analytics = try JSONSerialization.jsonObject(with: analyticsData) as? [String: Any] ?? [:]
+        var continuedSecondTry: (config: WebSecondTryConfig, context: [String: Any])?
+        var didContinue = false
+        let checkoutApiKey = Helium.lastApiKeyUsed
+        let checkoutAPIBaseURL = HeliumPaymentAPIClient.shared.heliumBaseURL
+        let checkoutUserId = HeliumIdentityManager.shared.getResolvedUserId()
+        let checkoutPersistentId = HeliumIdentityManager.shared.getHeliumPersistentId()
 
         if provider.kind == .paddle {
             let externalPurchaseAuth: ExternalPurchaseLinkAuthorizationResult
             do {
                 externalPurchaseAuth = try await externalPurchaseLinkManager.authorizeLinkOut(
                     browserStyle: configuredBrowserStyle,
-                    isSimulatedPreviewRun: isSimulatedPreviewRun
+                    isSimulatedPreviewRun: isSimulatedPreviewRun,
+                    onContinue: {
+                        didContinue = true
+                        continuedSecondTry = self.readySecondTry(
+                            paywallSession: paywallSession, entitledBefore: entitledBefore, analytics: analytics
+                        )
+                        guard let bundleId = Bundle.main.bundleIdentifier,
+                              let checkoutApiKey, checkoutApiKey == Helium.lastApiKeyUsed,
+                              checkoutAPIBaseURL == HeliumPaymentAPIClient.shared.heliumBaseURL else { return nil }
+                        let primary = PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: paddleBootstrapsDict)
+                        let childContext = continuedSecondTry?.context["perPaywallCtx"] as? [String: Any]
+                        let child = PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(
+                            from: childContext?["paddleBootstraps"] as? [String: Any]
+                        )
+                        return ExternalPurchaseTokenRegistrar.shared.recordPendingTokenFetch(
+                            bundleId: bundleId,
+                            environment: AppReceiptsHelper.shared.environment == .production ? "production" : "sandbox",
+                            userId: checkoutUserId,
+                            persistentId: checkoutPersistentId,
+                            paywallSessionId: paywallSession.sessionId,
+                            paddleTransactionIds: Set(primary.values).union(child.values).sorted(),
+                            apiKey: checkoutApiKey
+                        )
+                    }
                 )
             } catch let authError as ExternalPurchaseLinkAuthorizationError {
                 switch authError {
@@ -364,7 +377,7 @@ public class ExternalWebCheckoutManager: NSObject {
                 effectiveBrowserStyle = .externalBrowser
                 resolvedStoreCountryCode = storeCountryCode
                 let decodedTokens = tokens.decoded
-                continuedTokens = decodedTokens
+                appleExternalPurchaseTokenPending = tokenFetchTimedOut
                 appleExternalPurchaseIds = Dictionary(uniqueKeysWithValues: decodedTokens.map {
                     ($0.type.ctxKey, $0.claims.externalPurchaseId)
                 })
@@ -398,9 +411,9 @@ public class ExternalWebCheckoutManager: NSObject {
             appleExternalPurchaseIds = [:]
         }
 
-        let analyticsData = try JSONEncoder().encode(loggedEvent)
-        let analytics = try JSONSerialization.jsonObject(with: analyticsData) as? [String: Any] ?? [:]
-        let secondTry = readySecondTry(paywallSession: paywallSession, entitledBefore: entitledBefore, analytics: analytics)
+        let secondTry = didContinue
+            ? continuedSecondTry
+            : readySecondTry(paywallSession: paywallSession, entitledBefore: entitledBefore, analytics: analytics)
         let enrichedURL = try buildEnrichedCheckoutURL(
             baseURL: baseURL,
             analyticsEvent: loggedEvent,
@@ -416,18 +429,9 @@ public class ExternalWebCheckoutManager: NSObject {
             webSecondTryConfig: secondTry.map { $0.context },
             analytics: analytics,
             storeCountryCode: resolvedStoreCountryCode ?? AppStoreCountryHelper.shared.getStoreCountryCode(),
-            appleExternalPurchaseIds: appleExternalPurchaseIds
+            appleExternalPurchaseIds: appleExternalPurchaseIds,
+            appleExternalPurchaseTokenPending: appleExternalPurchaseTokenPending
         )
-
-        if continuedTokens != nil {
-            let primaryTransactions = PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(from: paddleBootstrapsDict)
-            let secondTryContext = secondTry?.context["perPaywallCtx"] as? [String: Any]
-            let secondTryTransactions = PaddleCheckoutPrefetchCoordinator.transactionIdsByPrice(
-                from: secondTryContext?["paddleBootstraps"] as? [String: Any]
-            )
-            let handedOffIds = Set(primaryTransactions.values).union(secondTryTransactions.values).sorted()
-            registerContinuedTokens(paddleTransactionIds: handedOffIds)
-        }
 
         return try await openEnrichedCheckoutURL(
             enrichedURL,
@@ -691,7 +695,8 @@ public class ExternalWebCheckoutManager: NSObject {
         analytics: [String: Any]? = nil,
         preferredLanguages: [String] = Locale.preferredLanguages,
         storeCountryCode: String? = AppStoreCountryHelper.shared.getStoreCountryCode(),
-        appleExternalPurchaseIds: [String: String] = [:]
+        appleExternalPurchaseIds: [String: String] = [:],
+        appleExternalPurchaseTokenPending: Bool = false
     ) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw WebCheckoutError.invalidBaseURLForComponents
@@ -746,6 +751,9 @@ public class ExternalWebCheckoutManager: NSObject {
         }
         if !appleExternalPurchaseIds.isEmpty {
             ctx["appleExternalPurchaseIds"] = appleExternalPurchaseIds
+        }
+        if appleExternalPurchaseTokenPending {
+            ctx["appleExternalPurchaseTokenPending"] = true
         }
 
         // Emit the exact traits the in-app paywall injected (frozen at display time), so a

@@ -31,6 +31,149 @@ final class ExternalPurchaseTokenRegistrarTests: XCTestCase {
     }
 
     @MainActor
+    func testContinuedFetchRegistersLateTokenWithOriginalTransactionIds() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            let registered = expectation(description: "Late token registered with original transaction")
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                XCTAssertEqual(body["paddleTransactionIds"] as? [String], ["txn_original"])
+                XCTAssertEqual(body["paywallSessionId"] as? String, "original-session")
+                registered.fulfill()
+                return (try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: 204, httpVersion: nil, headerFields: nil
+                )), Data())
+            }
+            let manager = ExternalPurchaseLinkManager(
+                provider: StubExternalPurchaseProvider(
+                    eligible: true, tokensByType: ["SERVICES": makeToken()], tokenDelaysMs: ["SERVICES": 500]
+                ),
+                storeCountryCodeProvider: { "DE" },
+                tokenFetchTimeoutMs: 50
+            )
+            let result = try await manager.authorizeLinkOut(browserStyle: .externalBrowser, onContinue: {
+                self.recordPendingFetch(with: registrar)
+            })
+            XCTAssertEqual(result, .continued(
+                storeCountryCode: "DE", tokens: ExternalPurchaseTokens(acquisition: nil, services: nil), tokenFetchTimedOut: true
+            ))
+            XCTAssertTrue(registrar.recoverPendingTokenFetches(using: manager).isEmpty)
+            await fulfillment(of: [registered], timeout: 3)
+            XCTAssertTrue(makeRegistrar().recoverPendingTokenFetches(using: manager).isEmpty)
+        }
+    }
+
+    @MainActor
+    func testRecoveryLinksTokenMintedAfterCheckoutUnlessExpiredAtCheckout() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            _ = recordPendingFetch(with: registrar)
+            let now = Int64(Date().timeIntervalSince1970 * 1_000)
+            let mintedAfterCheckout = makeRecoveryToken(creation: now + 10_000, expiration: now + 60_000)
+            let expiredAtCheckout = makeRecoveryToken(
+                externalPurchaseId: "274B8A00-BCBD-4F9A-8C9E-613F2945BB34",
+                creation: now - 60_000, expiration: now - 10_000
+            )
+            let provider = StubExternalPurchaseProvider(
+                eligible: true, tokensByType: ["ACQUISITION": mintedAfterCheckout, "SERVICES": expiredAtCheckout]
+            )
+            let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
+            let registered = expectation(description: "Both recovered tokens registered")
+            registered.expectedFulfillmentCount = 2
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                if body["tokenType"] as? String == "ACQUISITION" {
+                    XCTAssertEqual(body["paddleTransactionIds"] as? [String], ["txn_original"])
+                    XCTAssertEqual(body["paywallSessionId"] as? String, "original-session")
+                } else {
+                    XCTAssertNil(body["paddleTransactionIds"])
+                    XCTAssertNil(body["paywallSessionId"])
+                }
+                registered.fulfill()
+                return (try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: 204, httpVersion: nil, headerFields: nil
+                )), Data())
+            }
+
+            let relaunched = makeRegistrar()
+            Helium.lastApiKeyUsed = "test_other_api_key"
+            XCTAssertTrue(relaunched.recoverPendingTokenFetches(using: manager).isEmpty)
+            XCTAssertTrue(provider.recordedCalls.isEmpty)
+            Helium.lastApiKeyUsed = "test_sdk_api_key"
+            let tasks = relaunched.recoverPendingTokenFetches(using: manager)
+            XCTAssertEqual(tasks.count, 2)
+            XCTAssertTrue(relaunched.recoverPendingTokenFetches(using: manager).isEmpty)
+            for task in tasks { await task.value }
+            await fulfillment(of: [registered], timeout: 3)
+            XCTAssertTrue(makeRegistrar().recoverPendingTokenFetches(using: manager).isEmpty)
+        }
+    }
+
+    @MainActor
+    func testRecoveryCoalescesEachTokenTypeAndRegistersAllRetainedTransactions() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            for index in 0..<22 {
+                _ = recordPendingFetch(with: registrar, transactionId: "txn_\(index)")
+            }
+
+            let retainedIds = (2..<22).map { "txn_\($0)" }
+            let registered = expectation(description: "Recovered token links all retained transactions")
+            MockURLProtocol.requestHandler = { request in
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                let transactionIds = try XCTUnwrap(body["paddleTransactionIds"] as? [String])
+                XCTAssertTrue(Set(transactionIds).isSubset(of: Set(retainedIds)))
+                if transactionIds == retainedIds { registered.fulfill() }
+                return (try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url), statusCode: 204, httpVersion: nil, headerFields: nil
+                )), Data())
+            }
+
+            let provider = StubExternalPurchaseProvider(eligible: true, tokensByType: ["ACQUISITION": makeToken()])
+            let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
+            let relaunched = makeRegistrar()
+            let tasks = relaunched.recoverPendingTokenFetches(using: manager)
+            XCTAssertEqual(tasks.count, 2)
+            XCTAssertTrue(relaunched.recoverPendingTokenFetches(using: manager).isEmpty)
+            for task in tasks { await task.value }
+            XCTAssertEqual(provider.recordedCalls.sorted(), ["token(ACQUISITION)", "token(SERVICES)"])
+            XCTAssertTrue(makeRegistrar().recoverPendingTokenFetches(using: manager).isEmpty)
+            await fulfillment(of: [registered], timeout: 3)
+        }
+    }
+
+    @MainActor
+    func testEmptyResultClearsTypeAndErrorKeepsOnlyUnresolvedTypeForRecovery() async throws {
+        try await withRegistrar { registrar, makeRegistrar in
+            let finish = recordPendingFetch(with: registrar)
+            finish(.acquisition, .success(nil))
+            finish(.services, .failure(URLError(.notConnectedToInternet)))
+            let provider = StubExternalPurchaseProvider(eligible: true)
+            let manager = ExternalPurchaseLinkManager(provider: provider, storeCountryCodeProvider: { "DE" })
+            let tasks = makeRegistrar().recoverPendingTokenFetches(using: manager)
+            XCTAssertEqual(tasks.count, 1)
+            for task in tasks { await task.value }
+            XCTAssertEqual(provider.recordedCalls, ["token(SERVICES)"])
+            XCTAssertTrue(MockURLProtocol.capturedRequests.isEmpty)
+            XCTAssertTrue(makeRegistrar().recoverPendingTokenFetches(using: manager).isEmpty)
+        }
+    }
+
+    @MainActor
+    private func recordPendingFetch(
+        with registrar: ExternalPurchaseTokenRegistrar,
+        transactionId: String = "txn_original"
+    ) -> ExternalPurchaseLinkManager.TokenFetchCompletion {
+        registrar.recordPendingTokenFetch(
+            bundleId: "com.example.app", environment: "sandbox", userId: "user", persistentId: "persistent",
+            paywallSessionId: "original-session", paddleTransactionIds: [transactionId], apiKey: "test_sdk_api_key"
+        )
+    }
+
+    private func makeRecoveryToken(externalPurchaseId: String? = nil, creation: Int64, expiration: Int64) -> String {
+        let id = externalPurchaseId ?? self.externalPurchaseId
+        let payload = #"{"externalPurchaseId":"\#(id)","tokenCreationDate":\#(creation),"tokenExpirationDate":\#(expiration)}"#
+        return Data(payload.utf8).base64EncodedString()
+    }
+
+    @MainActor
     func testRegistrationSendsOptionalAuthorizationFromOnLaunch() async throws {
         let originalConfig = HeliumFetchedConfigManager.shared.fetchedConfig
         let originalConfigJSON = HeliumFetchedConfigManager.shared.fetchedConfigJSON

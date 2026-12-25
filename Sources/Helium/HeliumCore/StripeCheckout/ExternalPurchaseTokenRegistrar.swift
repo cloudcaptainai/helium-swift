@@ -48,9 +48,29 @@ final class ExternalPurchaseTokenRegistrar {
 
     private static let storageKey = "heliumPendingExternalPurchaseRegistrations"
     private static let maximumPendingCount = 50
+    private static let pendingFetchStorageKey = "heliumPendingExternalPurchaseTokenFetches"
+    private static let pendingFetchLifetime: TimeInterval = 30 * 24 * 60 * 60
+    private static let maximumPendingFetchCount = 20
+
+    private struct PendingExternalPurchaseTokenFetch: Codable {
+        let id: UUID
+        let scope: String
+        let createdAt: Date
+        let bundleId: String
+        let environment: String
+        let userId: String
+        let persistentId: String
+        let paywallSessionId: String?
+        let paddleTransactionIds: [String]
+        var remainingTypes: [ExternalPurchaseTokenType]
+    }
+
     private let storage: HeliumStorage
     private let client: HeliumPaymentAPIClient
     private var pending: [Registration]
+    private var pendingFetches: [PendingExternalPurchaseTokenFetch]
+    private var activeFetchTypes: [UUID: Set<ExternalPurchaseTokenType>] = [:]
+    private var recoveringFetchTypes: Set<ExternalPurchaseTokenType> = []
     private var inFlight: Set<String> = []
     private var retryRequested: Set<String> = []
     private var retryPassRequested = false
@@ -62,6 +82,7 @@ final class ExternalPurchaseTokenRegistrar {
         self.client = client
         let registrations: [Registration] = storage.codable(forKey: Self.storageKey) ?? []
         pending = Array(registrations.suffix(Self.maximumPendingCount))
+        pendingFetches = storage.codable(forKey: Self.pendingFetchStorageKey) ?? []
     }
 
     func start() {
@@ -70,11 +91,110 @@ final class ExternalPurchaseTokenRegistrar {
             foregroundObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
             ) { [weak self] _ in
-                Task { @MainActor in self?.retryPendingRegistrations() }
+                Task { @MainActor in self?.resumePendingWork() }
             }
         }
 #endif
+        resumePendingWork()
+    }
+
+    private func resumePendingWork() {
         retryPendingRegistrations()
+        recoverPendingTokenFetches()
+    }
+
+    func recordPendingTokenFetch(
+        bundleId: String,
+        environment: String,
+        userId: String,
+        persistentId: String,
+        paywallSessionId: String?,
+        paddleTransactionIds: [String],
+        apiKey: String
+    ) -> ExternalPurchaseLinkManager.TokenFetchCompletion {
+        let baseURL = client.heliumBaseURL
+        let id = UUID()
+        prunePendingFetches()
+        let types: [ExternalPurchaseTokenType] = [.acquisition, .services]
+        pendingFetches.append(PendingExternalPurchaseTokenFetch(
+            id: id, scope: Self.scope(apiKey: apiKey, baseURL: baseURL), createdAt: Date(),
+            bundleId: bundleId, environment: environment, userId: userId, persistentId: persistentId,
+            paywallSessionId: paywallSessionId, paddleTransactionIds: paddleTransactionIds, remainingTypes: types
+        ))
+        if pendingFetches.count > Self.maximumPendingFetchCount {
+            pendingFetches.removeFirst(pendingFetches.count - Self.maximumPendingFetchCount)
+        }
+        persistPendingFetches()
+        activeFetchTypes[id] = Set(types)
+        return { [self] type, result in
+            finishTokenFetch(id: id, type: type, result: result, apiKey: apiKey, baseURL: baseURL, recovered: false)
+        }
+    }
+
+    @discardableResult
+    func recoverPendingTokenFetches(using manager: ExternalPurchaseLinkManager = .shared) -> [Task<String?, Never>] {
+        prunePendingFetches()
+        guard let apiKey = Helium.lastApiKeyUsed else { return [] }
+        let baseURL = client.heliumBaseURL
+        guard canRetry(apiKey: apiKey, baseURL: baseURL) else { return [] }
+        let scope = Self.scope(apiKey: apiKey, baseURL: baseURL)
+        var tasks: [Task<String?, Never>] = []
+        for type in [ExternalPurchaseTokenType.acquisition, .services] where !recoveringFetchTypes.contains(type) {
+            let ids = pendingFetches.filter {
+                $0.scope == scope && $0.remainingTypes.contains(type) && activeFetchTypes[$0.id]?.contains(type) != true
+            }.map(\.id)
+            guard !ids.isEmpty else { continue }
+            recoveringFetchTypes.insert(type)
+            tasks.append(manager.beginTokenFetch(type) { [self] type, result in
+                recoveringFetchTypes.remove(type)
+                for id in ids {
+                    finishTokenFetch(id: id, type: type, result: result, apiKey: apiKey, baseURL: baseURL, recovered: true)
+                }
+            })
+        }
+        return tasks
+    }
+
+    private func finishTokenFetch(
+        id: UUID, type: ExternalPurchaseTokenType, result: Result<String?, Error>,
+        apiKey: String, baseURL: String, recovered: Bool
+    ) {
+        activeFetchTypes[id]?.remove(type)
+        if activeFetchTypes[id]?.isEmpty == true { activeFetchTypes[id] = nil }
+        guard isCurrentScope(apiKey: apiKey, baseURL: baseURL),
+              let index = pendingFetches.firstIndex(where: { $0.id == id }),
+              case .success(let rawToken) = result else { return }
+        let fetch = pendingFetches[index]
+        if let rawToken, let claims = ExternalPurchaseTokenClaims.decode(rawToken) {
+            let checkoutMillis = fetch.createdAt.timeIntervalSince1970 * 1_000
+            let expiredAtCheckout = claims.tokenExpirationDate.map { Double($0) <= checkoutMillis } ?? false
+            let linkToCheckout = !recovered || !expiredAtCheckout
+            register(
+                [DecodedExternalPurchaseToken(type: type, token: rawToken, claims: claims)],
+                bundleId: fetch.bundleId, environment: fetch.environment, userId: fetch.userId,
+                persistentId: fetch.persistentId, paywallSessionId: linkToCheckout ? fetch.paywallSessionId : nil,
+                paddleTransactionIds: linkToCheckout ? fetch.paddleTransactionIds : [],
+                apiKey: apiKey
+            )
+        }
+        pendingFetches[index].remainingTypes.removeAll { $0 == type }
+        if pendingFetches[index].remainingTypes.isEmpty { pendingFetches.remove(at: index) }
+        persistPendingFetches()
+    }
+
+    private func prunePendingFetches() {
+        let cutoff = Date().addingTimeInterval(-Self.pendingFetchLifetime)
+        let previousCount = pendingFetches.count
+        pendingFetches.removeAll { $0.createdAt < cutoff }
+        if pendingFetches.count != previousCount { persistPendingFetches() }
+    }
+
+    private func persistPendingFetches() {
+        if pendingFetches.isEmpty {
+            storage.remove(forKey: Self.pendingFetchStorageKey)
+        } else {
+            storage.setCodable(pendingFetches, forKey: Self.pendingFetchStorageKey)
+        }
     }
 
     @discardableResult
@@ -251,24 +371,24 @@ final class ExternalPurchaseTokenRegistrar {
 }
 
 @MainActor
-private final class ExternalPurchaseRegistrationBackgroundTask {
+final class ExternalPurchaseRegistrationBackgroundTask {
 #if canImport(UIKit) && !os(watchOS)
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 #endif
-    private var task: Task<Void, Never>?
+    private var cancelTask: (() -> Void)?
 
-    func run(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    func run<Value: Sendable>(_ operation: @escaping @MainActor () async -> Value) -> Task<Value, Never> {
 #if canImport(UIKit) && !os(watchOS)
         identifier = UIApplication.shared.beginBackgroundTask(withName: "Helium external purchase registration") { [weak self] in
-            self?.task?.cancel()
+            self?.cancelTask?()
             self?.end()
         }
 #endif
         let task = Task {
             defer { end() }
-            await operation()
+            return await operation()
         }
-        self.task = task
+        cancelTask = { task.cancel() }
         return task
     }
 
@@ -280,6 +400,6 @@ private final class ExternalPurchaseRegistrationBackgroundTask {
             UIApplication.shared.endBackgroundTask(taskIdentifier)
         }
 #endif
-        task = nil
+        cancelTask = nil
     }
 }

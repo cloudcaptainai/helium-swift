@@ -957,7 +957,8 @@ final class CtxCompressionTests: XCTestCase {
             productKey: "pro_x:pri_monthly", triggerName: "t",
             successURL: "ok", cancelURL: "no",
             introOfferEligible: true,
-            appleExternalPurchaseIds: ids
+            appleExternalPurchaseIds: ids,
+            appleExternalPurchaseTokenPending: true
         )
 
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -969,6 +970,7 @@ final class CtxCompressionTests: XCTestCase {
         let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
 
         XCTAssertEqual(parsed["appleExternalPurchaseIds"] as? [String: String], ids)
+        XCTAssertEqual(parsed["appleExternalPurchaseTokenPending"] as? Bool, true)
         XCTAssertNil(parsed["externalPurchaseTokens"])
     }
 
@@ -1006,6 +1008,7 @@ final class CtxCompressionTests: XCTestCase {
         let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
 
         XCTAssertNil(parsed["appleExternalPurchaseIds"])
+        XCTAssertNil(parsed["appleExternalPurchaseTokenPending"])
         XCTAssertNil(parsed["externalPurchaseTokens"])
     }
 
