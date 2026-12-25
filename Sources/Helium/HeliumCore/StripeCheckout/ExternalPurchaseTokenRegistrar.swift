@@ -49,7 +49,7 @@ final class ExternalPurchaseTokenRegistrar {
     private static let storageKey = "heliumPendingExternalPurchaseRegistrations"
     private static let maximumPendingCount = 50
     private static let pendingFetchStorageKey = "heliumPendingExternalPurchaseTokenFetches"
-    private static let pendingFetchLifetime: TimeInterval = 7 * 24 * 60 * 60
+    private static let pendingFetchLifetime: TimeInterval = 30 * 24 * 60 * 60
 
     private struct PendingExternalPurchaseTokenFetch: Codable {
         let id: UUID
