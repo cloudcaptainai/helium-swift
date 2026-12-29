@@ -449,4 +449,131 @@ final class HeliumObservabilityEventsTests: XCTestCase {
             XCTAssertNil(event.properties["surface"])
         }
     }
+
+    // MARK: - Cancellation filtering
+
+    func testIsCancellationErrorMatchesCancellationTypesOnly() {
+        XCTAssertTrue(isCancellationError(CancellationError()))
+        XCTAssertTrue(isCancellationError(URLError(.cancelled)))
+        XCTAssertTrue(isCancellationError(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+
+        XCTAssertFalse(isCancellationError(URLError(.timedOut)))
+        XCTAssertFalse(isCancellationError(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(isCancellationError(NSError(domain: "com.example.other", code: NSURLErrorCancelled)))
+    }
+
+    func testTrackBanditAndBffCompletionSuppressCancellationErrorsButEmitRealNetworkErrors() {
+        let lock = NSLock()
+        var capturedEvents: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { capturedEvents.append(event) }
+        }
+
+        let scope = makeTestSession().observabilityScope
+        let startedAt = Date()
+
+        PaddleCheckoutPrefetchCoordinator.trackBanditCompletion(
+            priceId: "pri_cancel_bandit", discountId: nil, scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(URLError(.cancelled))
+        )
+        PaddleCheckoutPrefetchCoordinator.trackBanditCompletion(
+            priceId: "pri_cancel_bandit_task", discountId: nil, scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(CancellationError())
+        )
+        PaddleCheckoutPrefetchCoordinator.trackBffCompletion(
+            priceId: "pri_cancel_bff", transactionId: "txn_cancel", scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)),
+            caConsentModalEnabled: false
+        )
+        PaddleCheckoutPrefetchCoordinator.trackBffCompletion(
+            priceId: "pri_cancel_bff_task", transactionId: "txn_cancel_task", scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(CancellationError()),
+            caConsentModalEnabled: false
+        )
+
+        XCTAssertTrue(lock.withLock { capturedEvents.isEmpty })
+
+        PaddleCheckoutPrefetchCoordinator.trackBanditCompletion(
+            priceId: "pri_timeout_bandit", discountId: nil, scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(URLError(.timedOut))
+        )
+        PaddleCheckoutPrefetchCoordinator.trackBffCompletion(
+            priceId: "pri_offline_bff", transactionId: "txn_offline", scope: scope,
+            startedAt: startedAt, chainStartedAt: startedAt,
+            result: .failed(URLError(.notConnectedToInternet)),
+            caConsentModalEnabled: false
+        )
+
+        let events = lock.withLock { capturedEvents }
+        let banditEvents = events.compactMap { $0 as? PaddlePrefetchBanditCompleted }
+        let bffEvents = events.compactMap { $0 as? PaddlePrefetchBffCompleted }
+        let finalizedEvents = events.compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+
+        XCTAssertEqual(banditEvents.count, 1)
+        XCTAssertEqual(banditEvents.first?.priceId, "pri_timeout_bandit")
+        XCTAssertEqual(banditEvents.first?.endpointCall.success, false)
+
+        XCTAssertEqual(bffEvents.count, 1)
+        XCTAssertEqual(bffEvents.first?.priceId, "pri_offline_bff")
+        XCTAssertEqual(bffEvents.first?.outcome, .failed)
+
+        XCTAssertEqual(finalizedEvents.count, 2)
+        XCTAssertEqual(Set(finalizedEvents.map(\.priceId)), ["pri_timeout_bandit", "pri_offline_bff"])
+    }
+
+    @MainActor
+    func testWithFlowTelemetryRecordsCancelledOutcomeForCancellationErrors() async {
+        let lock = NSLock()
+        var capturedEvents: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { capturedEvents.append(event) }
+        }
+
+        let session = makeTestSession()
+
+        do {
+            _ = try await PaddleCheckoutManager.shared.withFlowTelemetry(
+                productKey: "pro_a:pri_cancel",
+                paywallSession: session
+            ) {
+                throw CancellationError()
+            }
+            XCTFail("Expected CancellationError to be rethrown")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await PaddleCheckoutManager.shared.withFlowTelemetry(
+                productKey: "pro_a:pri_timeout",
+                paywallSession: session
+            ) {
+                throw URLError(.timedOut)
+            }
+            XCTFail("Expected URLError to be rethrown")
+        } catch let err as URLError where err.code == .timedOut {
+            // Expected
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let resolved = lock.withLock { capturedEvents }.compactMap { $0 as? WebCheckoutFlowResolved }
+        XCTAssertEqual(resolved.count, 2)
+
+        let cancelledEvent = resolved.first { $0.productKey == "pro_a:pri_cancel" }
+        XCTAssertEqual(cancelledEvent?.outcome, .cancelled)
+        XCTAssertNil(cancelledEvent?.errorClass)
+        XCTAssertNil(cancelledEvent?.errorMessage)
+
+        let errorEvent = resolved.first { $0.productKey == "pro_a:pri_timeout" }
+        XCTAssertEqual(errorEvent?.outcome, .error)
+        XCTAssertNotNil(errorEvent?.errorClass)
+    }
 }

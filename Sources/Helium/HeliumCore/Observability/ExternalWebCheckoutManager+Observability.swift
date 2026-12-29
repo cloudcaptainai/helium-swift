@@ -34,18 +34,31 @@ extension ExternalWebCheckoutManager {
             )
             return result
         } catch {
-            let decomposed = decomposeError(error)
-            HeliumObservabilityManager.shared.track(
-                WebCheckoutFlowResolved(
-                    provider: provider.providerSlug,
-                    productKey: productKey,
-                    outcome: .error,
-                    errorClass: decomposed.errorClass,
-                    errorMessage: decomposed.errorMessage,
-                    totalDurationMs: msSince(flowStart)
-                ),
-                scope: scope
-            )
+            if isCancellationError(error) {
+                HeliumObservabilityManager.shared.track(
+                    WebCheckoutFlowResolved(
+                        provider: provider.providerSlug,
+                        productKey: productKey,
+                        outcome: .cancelled,
+                        errorClass: nil, errorMessage: nil,
+                        totalDurationMs: msSince(flowStart)
+                    ),
+                    scope: scope
+                )
+            } else {
+                let decomposed = decomposeError(error)
+                HeliumObservabilityManager.shared.track(
+                    WebCheckoutFlowResolved(
+                        provider: provider.providerSlug,
+                        productKey: productKey,
+                        outcome: .error,
+                        errorClass: decomposed.errorClass,
+                        errorMessage: decomposed.errorMessage,
+                        totalDurationMs: msSince(flowStart)
+                    ),
+                    scope: scope
+                )
+            }
             throw error
         }
     }

@@ -48,6 +48,7 @@ extension PaddleCheckoutPrefetchCoordinator {
             terminalOutcome = .alreadyEntitled
             terminalErrorClass = nil
         case let .failed(error):
+            if isCancellationError(error) { return }
             let decomposed = decomposeError(error)
             endpointCall = EndpointCallTelemetry(
                 durationMs: msSince(startedAt),
@@ -138,6 +139,7 @@ extension PaddleCheckoutPrefetchCoordinator {
             californiaDetected = false
             consentRequired = consentRequiredField(in: rawBody)
         case let .failed(error):
+            if isCancellationError(error) { return }
             let decomposed = decomposeError(error)
             endpointCall = EndpointCallTelemetry(
                 durationMs: msSince(startedAt),
