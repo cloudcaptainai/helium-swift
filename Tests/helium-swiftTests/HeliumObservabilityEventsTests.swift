@@ -495,7 +495,12 @@ final class HeliumObservabilityEventsTests: XCTestCase {
             caConsentModalEnabled: false
         )
 
-        XCTAssertTrue(lock.withLock { capturedEvents.isEmpty })
+        let afterCancelEvents = lock.withLock { capturedEvents }
+        XCTAssertTrue(afterCancelEvents.compactMap { $0 as? PaddlePrefetchBanditCompleted }.isEmpty)
+        XCTAssertTrue(afterCancelEvents.compactMap { $0 as? PaddlePrefetchBffCompleted }.isEmpty)
+        let cancelledFinalized = afterCancelEvents.compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+        XCTAssertEqual(cancelledFinalized.count, 4)
+        XCTAssertTrue(cancelledFinalized.allSatisfy { $0.outcome == .cancelled && $0.errorClass == nil })
 
         PaddleCheckoutPrefetchCoordinator.trackBanditCompletion(
             priceId: "pri_timeout_bandit", discountId: nil, scope: scope,
@@ -512,7 +517,9 @@ final class HeliumObservabilityEventsTests: XCTestCase {
         let events = lock.withLock { capturedEvents }
         let banditEvents = events.compactMap { $0 as? PaddlePrefetchBanditCompleted }
         let bffEvents = events.compactMap { $0 as? PaddlePrefetchBffCompleted }
-        let finalizedEvents = events.compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+        let failedFinalized = events
+            .compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+            .filter { $0.outcome == .failed }
 
         XCTAssertEqual(banditEvents.count, 1)
         XCTAssertEqual(banditEvents.first?.priceId, "pri_timeout_bandit")
@@ -522,8 +529,8 @@ final class HeliumObservabilityEventsTests: XCTestCase {
         XCTAssertEqual(bffEvents.first?.priceId, "pri_offline_bff")
         XCTAssertEqual(bffEvents.first?.outcome, .failed)
 
-        XCTAssertEqual(finalizedEvents.count, 2)
-        XCTAssertEqual(Set(finalizedEvents.map(\.priceId)), ["pri_timeout_bandit", "pri_offline_bff"])
+        XCTAssertEqual(failedFinalized.count, 2)
+        XCTAssertEqual(Set(failedFinalized.map(\.priceId)), ["pri_timeout_bandit", "pri_offline_bff"])
     }
 
     @MainActor

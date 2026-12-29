@@ -189,6 +189,15 @@ public class ExternalWebCheckoutManager: NSObject {
             )
             let awaitDurationMs = msSince(awaitStart)
 
+            guard ActivePaywallSessions.isOpen(sessionId: paywallSession.sessionId) else {
+                HeliumLogger.log(
+                    .info,
+                    category: .entitlements,
+                    "Paywall session closed while awaiting Paddle prefetch; cancelling checkout"
+                )
+                return .cancelled
+            }
+
             let shortCircuit = a2wEnabled
                 ? PaddleCheckoutPrefetchCoordinator.allOfferedShortCircuit(
                     in: outcomes,

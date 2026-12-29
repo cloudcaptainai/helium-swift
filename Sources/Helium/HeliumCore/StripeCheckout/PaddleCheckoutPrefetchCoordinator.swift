@@ -562,10 +562,11 @@ final class PaddleCheckoutPrefetchCoordinator {
         scope: PaywallObservabilityScope,
         isSecondTry: Bool
     ) async -> PaddlePrefetchOutcome {
+        let chainStart = Date()
         if Task.isCancelled {
+            trackPrefetchCancelled(priceId: priceId, scope: scope, chainStartedAt: chainStart, isSecondTry: isSecondTry)
             return .failed(error: CancellationError())
         }
-        let chainStart = Date()
         let banditStart = Date()
         let banditResponse: PaddleCreateTransactionForPaywallResponse
         do {
@@ -585,13 +586,12 @@ final class PaddleCheckoutPrefetchCoordinator {
             trackBanditCompletion(priceId: priceId, discountId: discountId, scope: scope, startedAt: banditStart, chainStartedAt: chainStart, result: .alreadyEntitled(code: code, message: message), isSecondTry: isSecondTry)
             return .alreadyEntitled(code: code, message: message, existingSubscriptionId: existingSubscriptionId)
         } catch {
-            if !isCancellationError(error) {
-                trackBanditCompletion(priceId: priceId, discountId: discountId, scope: scope, startedAt: banditStart, chainStartedAt: chainStart, result: .failed(error), isSecondTry: isSecondTry)
-            }
+            trackBanditCompletion(priceId: priceId, discountId: discountId, scope: scope, startedAt: banditStart, chainStartedAt: chainStart, result: .failed(error), isSecondTry: isSecondTry)
             return .failed(error: error)
         }
 
         if Task.isCancelled {
+            trackPrefetchCancelled(priceId: priceId, scope: scope, chainStartedAt: chainStart, isSecondTry: isSecondTry)
             return .failed(error: CancellationError())
         }
 
@@ -623,9 +623,7 @@ final class PaddleCheckoutPrefetchCoordinator {
             trackBffCompletion(priceId: priceId, transactionId: banditResponse.transactionId, scope: scope, startedAt: bffStart, chainStartedAt: chainStart, result: .success(rawBody: paddleResult.rawBody), caConsentModalEnabled: caModalEnabled, isSecondTry: isSecondTry)
             return .ready(bandit: banditResponse, paddle: paddleResult)
         } catch {
-            if !isCancellationError(error) {
-                trackBffCompletion(priceId: priceId, transactionId: banditResponse.transactionId, scope: scope, startedAt: bffStart, chainStartedAt: chainStart, result: .failed(error), caConsentModalEnabled: caModalEnabled, isSecondTry: isSecondTry)
-            }
+            trackBffCompletion(priceId: priceId, transactionId: banditResponse.transactionId, scope: scope, startedAt: bffStart, chainStartedAt: chainStart, result: .failed(error), caConsentModalEnabled: caModalEnabled, isSecondTry: isSecondTry)
             return .failed(error: error)
         }
     }

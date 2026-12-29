@@ -34,31 +34,30 @@ extension ExternalWebCheckoutManager {
             )
             return result
         } catch {
+            let outcome: WebCheckoutFlowOutcomeKind
+            let errorClass: String?
+            let errorMessage: String?
             if isCancellationError(error) {
-                HeliumObservabilityManager.shared.track(
-                    WebCheckoutFlowResolved(
-                        provider: provider.providerSlug,
-                        productKey: productKey,
-                        outcome: .cancelled,
-                        errorClass: nil, errorMessage: nil,
-                        totalDurationMs: msSince(flowStart)
-                    ),
-                    scope: scope
-                )
+                outcome = .cancelled
+                errorClass = nil
+                errorMessage = nil
             } else {
                 let decomposed = decomposeError(error)
-                HeliumObservabilityManager.shared.track(
-                    WebCheckoutFlowResolved(
-                        provider: provider.providerSlug,
-                        productKey: productKey,
-                        outcome: .error,
-                        errorClass: decomposed.errorClass,
-                        errorMessage: decomposed.errorMessage,
-                        totalDurationMs: msSince(flowStart)
-                    ),
-                    scope: scope
-                )
+                outcome = .error
+                errorClass = decomposed.errorClass
+                errorMessage = decomposed.errorMessage
             }
+            HeliumObservabilityManager.shared.track(
+                WebCheckoutFlowResolved(
+                    provider: provider.providerSlug,
+                    productKey: productKey,
+                    outcome: outcome,
+                    errorClass: errorClass,
+                    errorMessage: errorMessage,
+                    totalDurationMs: msSince(flowStart)
+                ),
+                scope: scope
+            )
             throw error
         }
     }

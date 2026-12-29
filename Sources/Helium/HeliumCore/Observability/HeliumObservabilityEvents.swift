@@ -211,7 +211,7 @@ struct PaddlePrefetchBffCompleted: HeliumObservabilityEvent {
 }
 
 enum PaddlePrefetchOutcomeKind: String {
-    case ready, alreadyEntitled, caBlocked, nonUSBlocked, failed
+    case ready, alreadyEntitled, caBlocked, nonUSBlocked, failed, cancelled
 }
 
 struct PaddlePrefetchOutcomeFinalized: HeliumObservabilityEvent {
