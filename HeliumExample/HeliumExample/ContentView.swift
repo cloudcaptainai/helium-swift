@@ -70,6 +70,9 @@ struct ContentView: View {
                     config: PaywallPresentationConfig(dontShowIfAlreadyEntitled: dontShowIfAlreadyEntitled)
                 ) { reason in
                     Text("no show! \(reason.description)")
+                        .onAppear {
+                            AASmokeRecorder.shared.recordNotShown(trigger: trigger, reason: reason, via: "modifier")
+                        }
                 }
 
                 Button("show via embedded") {
@@ -85,7 +88,26 @@ struct ContentView: View {
                         }
                     ) { reason in
                         Text("no show embedded! \(reason.description)")
+                            .accessibilityIdentifier("embeddedNotShown")
+                            .onAppear {
+                                AASmokeRecorder.shared.recordNotShown(trigger: trigger, reason: reason, via: "embedded")
+                            }
                     }
+                }
+            }
+
+            if AASmoke.isEnabled {
+                Section("A/A Smoke") {
+                    ForEach(AASmoke.probedTriggers, id: \.self) { aaTrigger in
+                        Button("present \(aaTrigger)") {
+                            AASmoke.present(trigger: aaTrigger)
+                        }
+                        .accessibilityIdentifier(aaTrigger == AASmoke.primaryTrigger ? "aaPresentPrimary" : "aaPresentSecondary")
+                    }
+                    Button("probe") {
+                        AASmokeRecorder.shared.refreshProbe()
+                    }
+                    .accessibilityIdentifier("aaProbe")
                 }
             }
 
