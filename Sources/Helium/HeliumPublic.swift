@@ -418,6 +418,7 @@ public class Helium {
                 ExperimentAllocationTracker.shared.reset()
             }
             
+            let didClearUserId = clearUserId && HeliumIdentityManager.shared.getCustomUserId() != nil
             HeliumIdentityManager.reset(clearUserId: clearUserId, clearUserTraits: clearUserTraits)
             
             if clearHeliumEventListeners {
@@ -426,7 +427,11 @@ public class Helium {
             
             Helium.shared.reset()
             
-            // NOTE - not clearing entitlements nor products cache nor transactions caches nor cached bundles
+            if didClearUserId {
+                HeliumEntitlementsManager.shared.clearWebEntitlements()
+            }
+
+            // Preserve StoreKit entitlements and the product, transaction, and bundle caches.
             
             if autoInitialize, let apiKey = Helium.lastApiKeyUsed {
                 Helium.shared.initialize(apiKey: apiKey)
@@ -498,8 +503,11 @@ public class Helium {
         return HeliumIdentityManager.shared.getStripeCustomerId()
     }
 
-    /// Resets Stripe entitlements and clears the user ID.
-    /// If your app can support multiple Stripe users on the same device, you'll want to call this to effectively "log out" a Stripe user.
+    /// Clears any custom user ID you have set via `Helium.identify.userId` and associated Stripe entitlements.
+    ///
+    /// If a custom user ID was set (user was "logged in"), this returns the SDK to an anonymous user state.
+    /// An anonymous user can have Stripe entitlements attached to it (for example via the
+    /// device's app transaction ID), so a subsequent entitlement refresh may restore those entitlements.
     public func resetStripeEntitlements() {
         trackSdkApiCall(.resetStripeEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)
@@ -537,8 +545,11 @@ public class Helium {
         return HeliumIdentityManager.shared.getPaddleCustomerId()
     }
     
-    /// Resets Paddle entitlements and clears the user ID.
-    /// If your app can support multiple Paddle users on the same device, you'll want to call this to effectively "log out" a Paddle user.
+    /// Clears any custom user ID you have set via `Helium.identify.userId` and associated Paddle entitlements.
+    ///
+    /// If a custom user ID was set (user was "logged in"), this returns the SDK to an anonymous user state.
+    /// An anonymous user can have Paddle entitlements attached to it (for example via the
+    /// device's app transaction ID), so a subsequent entitlement refresh may restore those entitlements.
     public func resetPaddleEntitlements() {
         trackSdkApiCall(.resetPaddleEntitlements)
         HeliumIdentityManager.shared.setCustomUserId(nil)
@@ -679,6 +690,10 @@ public class HeliumIdentify {
                 return
             }
             HeliumIdentityManager.shared.setCustomUserId(newValue)
+            if newValue == nil && userIdChanged {
+                HeliumEntitlementsManager.shared.clearWebEntitlements()
+                Self.refreshWebEntitlementsAfterLogout()
+            }
             if newValue != nil && userIdChanged {
                 HeliumAnalyticsManager.shared.identify()
                 
@@ -703,6 +718,18 @@ public class HeliumIdentify {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private static func refreshWebEntitlementsAfterLogout() {
+        guard Helium.config.webCheckoutEnabled, Helium.shared.isInitialized() else { return }
+        let sources = HeliumEntitlementsManager.shared.enabledWebEntitlementsSources
+        Task {
+            for source in sources {
+                guard Helium.config.webCheckoutEnabled, Helium.shared.isInitialized(),
+                      HeliumIdentityManager.shared.getCustomUserId() == nil else { return }
+                await source.refreshEntitlements()
             }
         }
     }
@@ -888,7 +915,7 @@ public class HeliumConfig {
     public var inAppWebCheckoutLoadingCover: InAppWebCheckoutLoadingCover = .standard
 
     /// Which External Web Checkout payment processors are enabled. Empty means disabled.
-    private(set) var webCheckoutProcessors: WebCheckoutProcessors = []
+    @HeliumAtomic private(set) var webCheckoutProcessors: WebCheckoutProcessors = []
 
     /// True if any External Web Checkout payment processor is enabled.
     var webCheckoutEnabled: Bool { !webCheckoutProcessors.isEmpty }

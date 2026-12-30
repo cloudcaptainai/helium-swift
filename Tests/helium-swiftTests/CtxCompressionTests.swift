@@ -133,6 +133,38 @@ final class CtxCompressionTests: XCTestCase {
 
     // MARK: - End-to-end: buildEnrichedCheckoutURL emits compressed ctx in URL fragment
 
+    func testBuildEnrichedCheckoutURLIncludesCustomUserIdFlagForStripe() throws {
+        let previousApiKey = Helium.lastApiKeyUsed
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        Helium.lastApiKeyUsed = "test_api_key"
+        defer {
+            identity.setCustomUserId(previousUserId)
+            Helium.lastApiKeyUsed = previousApiKey
+        }
+
+        let source = HeliumPaymentEntitlementsSource(provider: .stripe)
+        let manager = ExternalWebCheckoutManager(provider: .stripe, entitlementsSource: source)
+        let baseURL = try XCTUnwrap(URL(string: "https://example.test/bundle.html"))
+        let analytics = makeTestCheckoutAnalytics(session: makeTestSession(), provider: .stripe)
+
+        for userId in [nil, "test-user"] as [String?] {
+            identity.setCustomUserId(userId)
+            let url = try manager.buildEnrichedCheckoutURL(
+                baseURL: baseURL, analyticsEvent: analytics,
+                productKey: "pro_test:price_test", triggerName: "test",
+                successURL: "myapp://ok", cancelURL: "myapp://cancel",
+                introOfferEligible: false, analytics: [:]
+            )
+            let fragment = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment)
+            XCTAssertTrue(fragment.hasPrefix("ctx="))
+            let compressed = try XCTUnwrap(base64URLDecode(String(fragment.dropFirst("ctx=".count))))
+            let decompressed = try decompressWithAppleZlib(compressed, originalSize: 8192)
+            let context = try XCTUnwrap(JSONSerialization.jsonObject(with: decompressed) as? [String: Any])
+            XCTAssertEqual(context["hasCustomUserId"] as? Bool, userId != nil)
+        }
+    }
+
     func testBuildEnrichedCheckoutURL_emitsCtxInUrlFragmentNotQuery() async throws {
         Helium.lastApiKeyUsed = "test_api_key_for_fragment"
         defer { Helium.lastApiKeyUsed = nil }
