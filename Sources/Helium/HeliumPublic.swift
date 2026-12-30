@@ -662,7 +662,8 @@ public struct PaywallPresentationConfig {
 /// Helium.shared.initialize(apiKey: "your-api-key")
 /// ```
 public class HeliumIdentify {
-    
+    private static let customerMetadataSyncWorker = CustomerMetadataSyncWorker()
+
     init() {}
     
     /// Your application's user ID for this user. Used for targeting and analytics.
@@ -679,31 +680,21 @@ public class HeliumIdentify {
                 return
             }
             HeliumIdentityManager.shared.setCustomUserId(newValue)
-            if newValue != nil && userIdChanged {
+            guard userIdChanged else { return }
+            if newValue != nil {
                 HeliumAnalyticsManager.shared.identify()
-                
-                // Sync Stripe/Paddle customer metadata if web checkout is configured
-                if Helium.config.webCheckoutEnabled,
-                   Helium.shared.isInitialized() {
-                    let processors = Helium.config.webCheckoutProcessors
-                    Task {
-                        if processors.contains(.paddle) {
-                            if HeliumIdentityManager.shared.getPaddleCustomerId() == nil {
-                                await HeliumEntitlementsManager.shared.paddleEntitlementsSource.refreshEntitlements()
-                            } else {
-                                try? await PaddleCheckoutManager.shared.updateCustomerMetadata()
-                            }
-                        }
-                        if processors.contains(.stripe) {
-                            if HeliumIdentityManager.shared.getStripeCustomerId() == nil {
-                                await HeliumEntitlementsManager.shared.stripeEntitlementsSource.refreshEntitlements()
-                            } else {
-                                try? await StripeCheckoutManager.shared.updateCustomerMetadata()
-                            }
-                        }
-                    }
-                }
             }
+
+            guard Helium.config.webCheckoutEnabled, Helium.shared.isInitialized() else { return }
+            let processors = Helium.config.webCheckoutProcessors
+            var syncs: [CustomerMetadataSyncWorker.Sync] = []
+            if processors.contains(.paddle) {
+                syncs.append { try await PaddleCheckoutManager.shared.syncCustomerMetadataForCurrentUser() }
+            }
+            if processors.contains(.stripe) {
+                syncs.append { try await StripeCheckoutManager.shared.syncCustomerMetadataForCurrentUser() }
+            }
+            Self.customerMetadataSyncWorker.enqueue(syncs)
         }
     }
     

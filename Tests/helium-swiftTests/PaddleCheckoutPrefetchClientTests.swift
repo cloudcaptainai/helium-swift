@@ -113,7 +113,7 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             if path.hasSuffix("/check-entitlement") {
                 responseBody = ["hasActiveEntitlement": false, "subscriptions": []]
             } else if path.hasSuffix("/update-customer-metadata") {
-                responseBody = ["updated": true]
+                responseBody = ["updated": true, "subscriptionsSyncStatus": "partial"]
             } else if path.hasSuffix("/create-portal-session") {
                 responseBody = ["portalUrl": "https://example.com/portal"]
             } else {
@@ -143,8 +143,9 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             await source.refreshEntitlementsJoiningInFlightFetch()
 
             let manager = ExternalWebCheckoutManager(provider: provider, entitlementsSource: source)
-            let updated = try await manager.updateCustomerMetadata()
-            XCTAssertTrue(updated)
+            let update = try await manager.updateCustomerMetadata()
+            XCTAssertTrue(update.updated ?? false)
+            XCTAssertEqual(update.subscriptionsSyncStatus, "partial")
             let portalURL = try await manager.createPortalSession()
             XCTAssertEqual(portalURL.absoluteString, "https://example.com/portal")
         }
@@ -174,6 +175,39 @@ final class PaddleCheckoutPrefetchClientTests: XCTestCase {
             JSONSerialization.jsonObject(with: XCTUnwrap(paddleRequest.httpBody)) as? [String: Any]
         )
         XCTAssertNil(paddleBody["paywallInfo"])
+    }
+
+    func testUpdateCustomerMetadataPersistsCustomerIdOnlyForCurrentUser() async throws {
+        let identity = HeliumIdentityManager.shared
+        let previousUserId = identity.getCustomUserId()
+        let previousCustomerId = identity.getPaddleCustomerId()
+        defer {
+            identity.setCustomUserId(previousUserId)
+            identity.setPaddleCustomerId(previousCustomerId)
+        }
+        let source = HeliumPaymentEntitlementsSource(provider: .paddle)
+        let manager = ExternalWebCheckoutManager(provider: .paddle, entitlementsSource: source)
+
+        for changesUser in [false, true] {
+            identity.setCustomUserId("user-a")
+            identity.setPaddleCustomerId(nil)
+            MockURLProtocol.requestHandler = { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertTrue(url.path.hasSuffix("/paddle/update-customer-metadata"))
+                let data = try XCTUnwrap(request.httpBody)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(body["userId"] as? String, "user-a")
+                if changesUser {
+                    identity.setCustomUserId("user-b")
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (response, Data(#"{"customerId":"customer-a","updated":true}"#.utf8))
+            }
+
+            let update = try await manager.updateCustomerMetadata()
+            XCTAssertEqual(update.customerId, "customer-a")
+            XCTAssertEqual(identity.getPaddleCustomerId(), changesUser ? nil : "customer-a")
+        }
     }
 
     private func assertApplicationInfo(in request: URLRequest) throws {
