@@ -122,6 +122,17 @@ class HeliumPaywallPresenter {
         skipPaywallIfNeeded(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: presentationContext)
     }
 
+    /// The config can arrive while the entitlement check is suspended, so skip and enrollment
+    /// are decided again against the current config before anything is shown.
+    private func skipOrRecordDecisionAfterEntitlementWait(trigger: String, presentationContext: PaywallPresentationContext) -> Bool {
+        let paywallInfo = HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger)
+        if skipPaywallIfNeeded(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext) {
+            return true
+        }
+        ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
+        return false
+    }
+
     private func skipPaywallIfNeeded(trigger: String, paywallInfo: HeliumPaywallInfo?, presentationContext: PaywallPresentationContext) -> Bool {
         if paywallInfo?.shouldShow == false {
             ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: paywallInfo, presentationContext: presentationContext)
@@ -148,6 +159,10 @@ class HeliumPaywallPresenter {
                 return
             }
             let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: presentationContext)
+            if skipOrRecordDecisionAfterEntitlementWait(trigger: trigger, presentationContext: presentationContext) {
+                releasePresentationClaim(claim)
+                return
+            }
             if alreadyEntitled {
                 handleAlreadyEntitledSkip(trigger: trigger, context: presentationContext)
                 releasePresentationClaim(claim)
@@ -280,6 +295,10 @@ class HeliumPaywallPresenter {
         ExperimentAllocationTracker.shared.recordDecision(trigger: trigger, paywallInfo: HeliumFetchedConfigManager.shared.getPaywallInfoForTrigger(trigger), presentationContext: context)
 
         let alreadyEntitled = await paywallEntitlementsCheck(trigger: trigger, context: context)
+        if skipOrRecordDecisionAfterEntitlementWait(trigger: trigger, presentationContext: context) {
+            hideUpsell()
+            return
+        }
         if alreadyEntitled {
             handleAlreadyEntitledSkip(trigger: trigger, context: context)
             hideUpsell()
