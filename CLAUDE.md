@@ -13,6 +13,24 @@ iOS SDK for Helium paywalls. Lets mobile apps show remotely-configured, A/B-test
 - **Never use the word "fallback" or any variation ("fall back", "falls back", "falling back") in code, comments, or conversation** unless referring to the Helium fallback paywall flow. This term has a specific meaning in this SDK. Use alternatives like "default", "safety net", or "otherwise".
 - **This repo is public — never include customer or internal data** in code, comments, commit messages, PR descriptions, or PR comments.
 
+## Regression risk and backward compatibility
+
+Most SDK logic is high-risk: a regression can affect millions of users, and a new SDK release does not fix apps already in the wild. Customers must update their SDK dependency, ship a new app version through App Store review, and wait for users to update. Many SDK versions will be in use at the same time.
+
+- **Assess regression risk and backward compatibility on every change.** Check public APIs and existing app integrations, persisted local state and caches written by older releases, and backend/config payloads exchanged with older SDKs. Check that old and new SDKs behave as intended while sharing the same backend. Prefer additive changes and compatible defaults; don't assume clients upgrade together.
+- **Keep high-risk and shared changes in scope.** Split unrelated changes that touch these paths into a follow-up PR. Document the risk, compatibility checks, rollout signals, and realistic rollback in the PR.
+
+### High-risk surfaces
+
+Paths below are relative to `Sources/Helium/`.
+
+- **Paywall presentation and the fallback ladder:** `HeliumPaywallPresentation/`, `HeliumCore/HeliumFallbackViewManager.swift`, and `HeliumCore/HeliumPaywall.swift`. Consider presented, embedded, and triggered paywalls.
+- **Purchases and entitlements:** `HeliumCore/StoreKitDelegate.swift`, `HeliumCore/StoreKitTools/`, `HeliumCore/HeliumTransactionManager.swift`, and `HeliumCore/HeliumEntitlementsManager.swift`. Include purchase, restore, and transaction handling, plus Paddle and Stripe external web checkout in `HeliumCore/StripeCheckout/`.
+- **Launch, config, trigger, and experiment resolution:** `HeliumCore/HeliumController.swift`, `HeliumCore/HeliumFetchedConfig.swift`, `HeliumCore/HeliumTrigger.swift`, and `HeliumCore/ExperimentAllocationTracker.swift`.
+- **Persisted state and caching:** `HeliumCore/HeliumStorage.swift`, `HeliumCore/PersistedEntitlement.swift`, `HeliumCore/HeliumAssetManager.swift`, and `HeliumCore/ProductsCache.swift`.
+- **Analytics and observability:** `HeliumCore/HeliumAnalyticsManager.swift`, `HeliumCore/PaywallEventService.swift`, and `HeliumCore/Observability/`. Check event semantics, duplicate events, and volume or sampling changes at SDK scale.
+- **Public API and initialization:** `HeliumPublic.swift`, especially `Helium.initialize` and calls existing apps or wrapper SDKs rely on.
+
 ## Repository structure
 
 - `Sources/Helium/HeliumPublic.swift` — All public API surface. Start here.
