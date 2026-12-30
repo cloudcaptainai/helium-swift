@@ -15,6 +15,30 @@ extension PaddleCheckoutPrefetchCoordinator {
         case failed(Error)
     }
 
+    nonisolated static func trackPrefetchCancelled(
+        priceId: String,
+        scope: PaywallObservabilityScope,
+        chainStartedAt: Date,
+        isSecondTry: Bool = false
+    ) {
+        HeliumObservabilityManager.shared.track(
+            PaddlePrefetchOutcomeFinalized(
+                priceId: priceId,
+                outcome: .cancelled,
+                errorClass: nil,
+                totalDurationMs: msSince(chainStartedAt),
+                ipGeoCountry: nil,
+                ipGeoRegion: nil,
+                ipGeoPostal: nil,
+                californiaDetected: nil,
+                caConsentModalEnabled: nil,
+                consentRequired: nil,
+                isSecondTry: isSecondTry
+            ),
+            scope: scope
+        )
+    }
+
     nonisolated static func trackBanditCompletion(
         priceId: String,
         discountId: String?,
@@ -48,6 +72,15 @@ extension PaddleCheckoutPrefetchCoordinator {
             terminalOutcome = .alreadyEntitled
             terminalErrorClass = nil
         case let .failed(error):
+            if isCancellationError(error) {
+                trackPrefetchCancelled(
+                    priceId: priceId,
+                    scope: scope,
+                    chainStartedAt: chainStartedAt,
+                    isSecondTry: isSecondTry
+                )
+                return
+            }
             let decomposed = decomposeError(error)
             endpointCall = EndpointCallTelemetry(
                 durationMs: msSince(startedAt),
@@ -138,6 +171,15 @@ extension PaddleCheckoutPrefetchCoordinator {
             californiaDetected = false
             consentRequired = consentRequiredField(in: rawBody)
         case let .failed(error):
+            if isCancellationError(error) {
+                trackPrefetchCancelled(
+                    priceId: priceId,
+                    scope: scope,
+                    chainStartedAt: chainStartedAt,
+                    isSecondTry: isSecondTry
+                )
+                return
+            }
             let decomposed = decomposeError(error)
             endpointCall = EndpointCallTelemetry(
                 durationMs: msSince(startedAt),

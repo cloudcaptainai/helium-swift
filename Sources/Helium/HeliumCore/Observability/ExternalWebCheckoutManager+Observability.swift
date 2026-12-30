@@ -34,14 +34,26 @@ extension ExternalWebCheckoutManager {
             )
             return result
         } catch {
-            let decomposed = decomposeError(error)
+            let outcome: WebCheckoutFlowOutcomeKind
+            let errorClass: String?
+            let errorMessage: String?
+            if isCancellationError(error) {
+                outcome = .cancelled
+                errorClass = nil
+                errorMessage = nil
+            } else {
+                let decomposed = decomposeError(error)
+                outcome = .error
+                errorClass = decomposed.errorClass
+                errorMessage = decomposed.errorMessage
+            }
             HeliumObservabilityManager.shared.track(
                 WebCheckoutFlowResolved(
                     provider: provider.providerSlug,
                     productKey: productKey,
-                    outcome: .error,
-                    errorClass: decomposed.errorClass,
-                    errorMessage: decomposed.errorMessage,
+                    outcome: outcome,
+                    errorClass: errorClass,
+                    errorMessage: errorMessage,
                     totalDurationMs: msSince(flowStart)
                 ),
                 scope: scope

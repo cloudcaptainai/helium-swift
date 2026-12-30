@@ -563,6 +563,10 @@ final class PaddleCheckoutPrefetchCoordinator {
         isSecondTry: Bool
     ) async -> PaddlePrefetchOutcome {
         let chainStart = Date()
+        if Task.isCancelled {
+            trackPrefetchCancelled(priceId: priceId, scope: scope, chainStartedAt: chainStart, isSecondTry: isSecondTry)
+            return .failed(error: CancellationError())
+        }
         let banditStart = Date()
         let banditResponse: PaddleCreateTransactionForPaywallResponse
         do {
@@ -584,6 +588,11 @@ final class PaddleCheckoutPrefetchCoordinator {
         } catch {
             trackBanditCompletion(priceId: priceId, discountId: discountId, scope: scope, startedAt: banditStart, chainStartedAt: chainStart, result: .failed(error), isSecondTry: isSecondTry)
             return .failed(error: error)
+        }
+
+        if Task.isCancelled {
+            trackPrefetchCancelled(priceId: priceId, scope: scope, chainStartedAt: chainStart, isSecondTry: isSecondTry)
+            return .failed(error: CancellationError())
         }
 
         let bffStart = Date()

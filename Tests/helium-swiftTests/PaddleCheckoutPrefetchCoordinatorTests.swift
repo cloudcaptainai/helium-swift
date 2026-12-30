@@ -430,6 +430,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             throw NSError(domain: "test", code: 0)
         }
 
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
         PaddleCheckoutPrefetchCoordinator.shared.prefetch(
             paywallSession: session,
             priceIds: priceIds,
@@ -439,6 +440,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
     }
 
     private func cleanupSharedCheckoutFlow(session: PaywallSession) {
+        ActivePaywallSessions.remove(sessionId: session.sessionId)
         PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: session.sessionId)
         MockURLProtocol.reset()
         URLProtocol.unregisterClass(MockURLProtocol.self)
@@ -1150,6 +1152,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
     func testStartCheckoutFlowBlocksKickoutAndPreservesBanditFailureMessage() async throws {
         let productKey = "pro_eu:pri_eu_tax"
         let session = checkoutFlowSession(productKeys: [productKey])
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
         URLProtocol.registerClass(MockURLProtocol.self)
         MockURLProtocol.reset()
         Helium.lastApiKeyUsed = "test_api_key_for_checkout_flow"
@@ -1251,6 +1254,7 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             paddleClientToken: "live_xyz"
         )
         let session = checkoutFlowSession(productKeys: [])
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
         URLProtocol.registerClass(MockURLProtocol.self)
         MockURLProtocol.reset()
         Helium.lastApiKeyUsed = "test_api_key_for_checkout_flow"
@@ -1614,6 +1618,232 @@ final class PaddleCheckoutPrefetchCoordinatorTests: XCTestCase {
             XCTFail("session_b/pri_b_only should be untouched; got \(bOnly)")
             return
         }
+    }
+
+    func testPrefetch_suppressesFailureTelemetryOnCancelledBanditAndBffRequests() async throws {
+        let lock = NSLock()
+        var events: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { events.append(event) }
+        }
+        defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+        MockURLProtocol.requestHandler = { _ in
+            throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        }
+        let banditSession = makeTestSession()
+        coordinator.prefetch(paywallSession: banditSession, priceIds: ["pri_cancel_bandit"], paddleClientToken: "live_xyz", iosBundleId: nil)
+        let banditOutcome = await coordinator.awaitOutcome(sessionId: banditSession.sessionId, priceId: "pri_cancel_bandit")
+        guard case .failed = banditOutcome else {
+            XCTFail("Expected .failed outcome on cancelled bandit request; got \(banditOutcome)")
+            return
+        }
+
+        MockURLProtocol.requestHandler = { request in
+            let url = request.url!.absoluteString
+            if url.contains("/paddle/create-transaction-for-paywall") {
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (response, self.banditSuccessBody(transactionId: "txn_cancel_bff").data(using: .utf8)!)
+            }
+            throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        }
+        let bffSession = makeTestSession()
+        coordinator.prefetch(paywallSession: bffSession, priceIds: ["pri_cancel_bff"], paddleClientToken: "live_xyz", iosBundleId: nil)
+        let bffOutcome = await coordinator.awaitOutcome(sessionId: bffSession.sessionId, priceId: "pri_cancel_bff")
+        guard case .failed = bffOutcome else {
+            XCTFail("Expected .failed outcome on cancelled BFF request; got \(bffOutcome)")
+            return
+        }
+
+        let captured = lock.withLock { events }
+        let failedBandit = captured
+            .compactMap { $0 as? PaddlePrefetchBanditCompleted }
+            .filter { !$0.endpointCall.success }
+        let failedBff = captured
+            .compactMap { $0 as? PaddlePrefetchBffCompleted }
+            .filter { !$0.endpointCall.success }
+        let finalized = captured.compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+
+        XCTAssertTrue(failedBandit.isEmpty, "Cancelled bandit prefetch must not emit failed bandit telemetry")
+        XCTAssertTrue(failedBff.isEmpty, "Cancelled BFF prefetch must not emit failed BFF telemetry")
+        XCTAssertEqual(finalized.count, 2, "Cancelled prefetches should emit terminal cancelled outcome_finalized events")
+        XCTAssertTrue(finalized.allSatisfy { $0.outcome == .cancelled && $0.errorClass == nil })
+    }
+
+    func testPrefetch_stillEmitsFailureTelemetryOnNonCancellationNetworkErrors() async throws {
+        let lock = NSLock()
+        var events: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { events.append(event) }
+        }
+        defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+        MockURLProtocol.requestHandler = { _ in
+            throw NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        }
+        let session = makeTestSession()
+        coordinator.prefetch(paywallSession: session, priceIds: ["pri_timeout"], paddleClientToken: "live_xyz", iosBundleId: nil)
+        let outcome = await coordinator.awaitOutcome(sessionId: session.sessionId, priceId: "pri_timeout")
+        guard case .failed = outcome else {
+            XCTFail("Expected .failed outcome on timed out request; got \(outcome)")
+            return
+        }
+
+        let captured = lock.withLock { events }
+        let failedBandit = captured
+            .compactMap { $0 as? PaddlePrefetchBanditCompleted }
+            .filter { $0.priceId == "pri_timeout" && !$0.endpointCall.success }
+        let finalized = captured
+            .compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+            .filter { $0.priceId == "pri_timeout" && $0.outcome == .failed }
+
+        XCTAssertEqual(failedBandit.count, 1)
+        XCTAssertEqual(finalized.count, 1)
+    }
+
+    func testCancelForSession_cancelsInFlightBanditWithoutFailureTelemetryOrBffCall() async throws {
+        let lock = NSLock()
+        var events: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { events.append(event) }
+        }
+        defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+        let banditStarted = DispatchSemaphore(value: 0)
+        let releaseBandit = DispatchSemaphore(value: 0)
+        defer { releaseBandit.signal() }
+
+        MockURLProtocol.requestHandler = { request in
+            let url = request.url!.absoluteString
+            if url.contains("/paddle/create-transaction-for-paywall") {
+                banditStarted.signal()
+                _ = releaseBandit.wait(timeout: .now() + 5.0)
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (response, self.banditSuccessBody(transactionId: "txn_dismissed").data(using: .utf8)!)
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+            return (response, self.bffSuccessBody(checkoutId: "che_dismissed", transactionId: "txn_dismissed").data(using: .utf8)!)
+        }
+
+        let session = makeTestSession()
+        coordinator.prefetch(paywallSession: session, priceIds: ["pri_dismissed"], paddleClientToken: "live_xyz", iosBundleId: nil)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                _ = banditStarted.wait(timeout: .now() + 5.0)
+                continuation.resume()
+            }
+        }
+
+        coordinator.cancelForSession(sessionId: session.sessionId)
+        releaseBandit.signal()
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        let captured = lock.withLock { events }
+        let failedBandit = captured
+            .compactMap { $0 as? PaddlePrefetchBanditCompleted }
+            .filter { $0.priceId == "pri_dismissed" && !$0.endpointCall.success }
+        let bffEvents = captured
+            .compactMap { $0 as? PaddlePrefetchBffCompleted }
+            .filter { $0.priceId == "pri_dismissed" }
+        let finalized = captured
+            .compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+            .filter { $0.priceId == "pri_dismissed" }
+
+        XCTAssertTrue(failedBandit.isEmpty, "Dismissed session must not emit failed bandit telemetry")
+        XCTAssertTrue(bffEvents.isEmpty, "Dismissed session must not start BFF after bandit cancellation")
+        XCTAssertEqual(finalized.count, 1, "Dismissed session should emit a terminal cancelled outcome_finalized event")
+        XCTAssertEqual(finalized.first?.outcome, .cancelled)
+        XCTAssertNil(finalized.first?.errorClass)
+
+        let bffRequests = MockURLProtocol.capturedRequests.filter {
+            $0.url?.absoluteString.contains("/transaction-checkout") == true
+        }
+        XCTAssertTrue(bffRequests.isEmpty, "Dismissed session must not issue a BFF network request")
+    }
+
+    func testStartCheckoutFlow_dismissalWhileAwaitingPrefetchReturnsCancelledWithoutFailureTelemetry() async throws {
+        let lock = NSLock()
+        var events: [any HeliumObservabilityEvent] = []
+        HeliumObservabilityManager.shared.unitTestTrackObserver = { event in
+            lock.withLock { events.append(event) }
+        }
+        defer { HeliumObservabilityManager.shared.unitTestTrackObserver = nil }
+
+        let productKey = "pro_dismiss:pri_dismiss_await"
+        let session = checkoutFlowSession(productKeys: [productKey])
+        ActivePaywallSessions.markOpen(sessionId: session.sessionId)
+        URLProtocol.registerClass(MockURLProtocol.self)
+        MockURLProtocol.reset()
+        Helium.lastApiKeyUsed = "test_api_key_for_checkout_flow"
+        Helium.config.enableExternalWebCheckout(
+            redirectURL: "myapp://checkout/return",
+            paymentProcessors: .all
+        )
+        defer { cleanupSharedCheckoutFlow(session: session) }
+
+        let banditStarted = DispatchSemaphore(value: 0)
+        let releaseBandit = DispatchSemaphore(value: 0)
+        defer { releaseBandit.signal() }
+
+        MockURLProtocol.requestHandler = { _ in
+            banditStarted.signal()
+            _ = releaseBandit.wait(timeout: .now() + 5.0)
+            throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        }
+
+        PaddleCheckoutPrefetchCoordinator.shared.prefetch(
+            paywallSession: session,
+            priceIds: ["pri_dismiss_await"],
+            paddleClientToken: "live_xyz",
+            iosBundleId: nil
+        )
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                _ = banditStarted.wait(timeout: .now() + 5.0)
+                continuation.resume()
+            }
+        }
+
+        let manager = ExternalWebCheckoutManager(
+            provider: .paddle,
+            entitlementsSource: EmptyPaddleEntitlementsSource()
+        )
+        let checkoutTask = Task { @MainActor in
+            try await manager.startCheckoutFlow(
+                for: productKey,
+                triggerName: session.trigger,
+                paywallSession: session
+            )
+        }
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        ActivePaywallSessions.remove(sessionId: session.sessionId)
+        PaddleCheckoutPrefetchCoordinator.shared.cancelForSession(sessionId: session.sessionId)
+        releaseBandit.signal()
+
+        let outcome = try await checkoutTask.value
+        XCTAssertEqual(outcome, .cancelled, "Dismissing while awaiting prefetch must cancel checkout instead of throwing paddlePrefetchNotReady")
+
+        let captured = lock.withLock { events }
+        let flowResolved = captured.compactMap { $0 as? WebCheckoutFlowResolved }
+        XCTAssertEqual(flowResolved.count, 1)
+        XCTAssertEqual(flowResolved.first?.outcome, .cancelled)
+        XCTAssertNil(flowResolved.first?.errorClass)
+        XCTAssertNil(flowResolved.first?.errorMessage)
+
+        let awaitResolved = captured.compactMap { $0 as? PaddlePrefetchAwaitResolved }
+        XCTAssertTrue(awaitResolved.isEmpty, "Dismissed session must not emit PaddlePrefetchAwaitResolved with failedCount")
+
+        let finalized = captured
+            .compactMap { $0 as? PaddlePrefetchOutcomeFinalized }
+            .filter { $0.priceId == "pri_dismiss_await" }
+        XCTAssertEqual(finalized.count, 1)
+        XCTAssertEqual(finalized.first?.outcome, .cancelled)
+        XCTAssertNil(finalized.first?.errorClass)
     }
 
     // MARK: - Bootstrap encoding for ctx
